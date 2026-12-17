@@ -258,14 +258,16 @@ MsResult multisig_load_passport(const char *input, size_t len, bool replace) {
     if (len < sizeof(header) - 1 || memcmp(input, header, sizeof(header) - 1) != 0)
         return MS_NOT_DESCRIPTOR;
 
-    char text[MAX_TEXT];
+    static char text[MAX_TEXT];
     memcpy(text, input, len);
     text[len] = 0;
     char name[96] = {};
     char format[24] = {};
     char policy[32] = {};
     char derivation[96] = {};
-    struct Signer { char fp[9]; char xpub[128]; char path[96]; } signers[MS_MAX_KEYS] = {};
+    struct Signer { char fp[9]; char xpub[128]; char path[96]; };
+    static Signer signers[MS_MAX_KEYS];
+    memset(signers, 0, sizeof(signers));
     size_t signer_count = 0;
     char *save = nullptr;
     for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(nullptr, "\n", &save)) {
