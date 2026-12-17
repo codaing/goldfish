@@ -232,18 +232,18 @@ void test_dropped_with_the_seed() {
 static UrDecoder dec;
 
 static const char *MS_PASSPORT_EXPORT =
-    "# Passport Multisig setup file (created by Bitcoin Safe)\\n"
-    "#\\n"
-    "Name: test_wallet\\n"
-    "Policy: 2 of 3\\n"
-    "Format: P2WSH\\n"
-    "\\n"
-    "Derivation: m/48'/1'/0'/2'\\n"
-    "0fb882ff: tpubDF3QYaRazZ44jHz3jaSPRGCLVYj7D8j4mVVUTCr3CHsfuvoV2Z73eTcvHc8sP3Dj58yEfkG57iBpKTuHv3dNAUcFufCxx26SAbrWque5gts\\n"
-    "Derivation: m/48'/1'/0'/2'\\n"
-    "03cd0a2b: tpubDEPEYgTj1ddmZqDdpiq5Gjttx3CnNSFppSaUa5eHAUVNMD2FE1ihGA2EMP92mzmSUGJsTAgMhBTACd9xsRDB5K4GKJH8RzbRuFUrmVVLR15\\n"
-    "Derivation: m/48'/1'/0'/2'\\n"
-    "0f889044: tpubDFQDKbH2mDqNDPNaUVxM6R5mHhzC4u5F6mNnUkCf6gBMbcENMQ1ZGFLZc3QwgdEv2f34wkTvLMG5kD8AZEZRhat1HQDj42eVxQSxbcqxn31\\n";
+    "# Passport Multisig setup file (created by Bitcoin Safe)\n"
+    "#\n"
+    "Name: test_wallet\n"
+    "Policy: 2 of 3\n"
+    "Format: P2WSH\n"
+    "\n"
+    "Derivation: m/48'/1'/0'/2'\n"
+    "0fb882ff: tpubDF3QYaRazZ44jHz3jaSPRGCLVYj7D8j4mVVUTCr3CHsfuvoV2Z73eTcvHc8sP3Dj58yEfkG57iBpKTuHv3dNAUcFufCxx26SAbrWque5gts\n"
+    "Derivation: m/48'/1'/0'/2'\n"
+    "03cd0a2b: tpubDEPEYgTj1ddmZqDdpiq5Gjttx3CnNSFppSaUa5eHAUVNMD2FE1ihGA2EMP92mzmSUGJsTAgMhBTACd9xsRDB5K4GKJH8RzbRuFUrmVVLR15\n"
+    "Derivation: m/48'/1'/0'/2'\n"
+    "0f889044: tpubDFQDKbH2mDqNDPNaUVxM6R5mHhzC4u5F6mNnUkCf6gBMbcENMQ1ZGFLZc3QwgdEv2f34wkTvLMG5kD8AZEZRhat1HQDj42eVxQSxbcqxn31\n";
 
 void test_passport_multisig_export() {
     TEST_ASSERT_EQUAL(MS_OK, multisig_load_passport(MS_PASSPORT_EXPORT, strlen(MS_PASSPORT_EXPORT)));
