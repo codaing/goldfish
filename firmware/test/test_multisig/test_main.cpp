@@ -254,8 +254,8 @@ void test_passport_multisig_export() {
     expect_address(MS_ADDR_RECEIVE_0, 0, 0);
     expect_address(MS_ADDR_CHANGE_4, 1, 4);
     multisig_clear();
-    TEST_ASSERT_EQUAL(MS_UNSUPPORTED,
-        multisig_load_passport("# Passport Multisig setup file\\nName: x\\nPolicy: 1 of 1\\nFormat: P2WSH-SH\\n", 80));
+    const char *unsupported = "# Passport Multisig setup file\\nName: x\\nPolicy: 1 of 1\\nFormat: P2WSH-SH\\n";
+    TEST_ASSERT_EQUAL(MS_UNSUPPORTED, multisig_load_passport(unsupported, strlen(unsupported)));
     TEST_ASSERT_EQUAL(MS_NOT_DESCRIPTOR, multisig_load_passport("not a Passport file", 19));
 }
 
