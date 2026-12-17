@@ -645,7 +645,7 @@ static void handle_ur(QrPayload &p) {
         if (ur_dec.type == UR_TYPE_OUTPUT) {
             m = multisig_load_ur_output(payload, plen, false);
         } else if (ur_dec.type == UR_TYPE_BYTES) {
-            // Passport setup files are the common bytes payload; retain support
+            // Hardware signer setup files commonly use UR bytes; retain support
             // for descriptors transported as UR bytes as well.
             m = multisig_load_passport((const char *)payload, plen, false);
             if (m == MS_NOT_DESCRIPTOR) m = multisig_load((const char *)payload, plen, false);
