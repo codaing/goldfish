@@ -243,11 +243,11 @@ MsResult multisig_load(const char *text, size_t len, bool replace) {
     return MS_OK;
 }
 
-// ------------------------------------------------------------ Passport text export
-// Bitcoin Safe's default hardware-wallet export is a Passport setup file,
-// transported as the UTF-8 contents of a UR type "bytes" CBOR byte string.
-// Convert its strict P2WSH form to the same canonical descriptor path used by
-// every other importer, then rely on multisig_load() for all key/seed checks.
+// ------------------------------------------------------------ Hardware signer text export
+// Hardware signers commonly exchange multisig setup files as UTF-8 text,
+// optionally transported in a UR type "bytes" CBOR byte string.
+// Convert the supported P2WSH configuration to the canonical descriptor path
+// used by every other importer, then rely on multisig_load() for key/seed checks.
 MsResult multisig_load_passport(const char *input, size_t len, bool replace) {
     static char descriptor[MAX_TEXT];
     if (!input || !len || len >= MAX_TEXT) return MS_NOT_DESCRIPTOR;
