@@ -2532,6 +2532,16 @@ static void page_fail(const char *msg, const char *sub) {
 // Does the camera's frame look like written words? Only how many are found
 // counts; the page itself is found again from the still.
 static bool page_probe(const uint8_t *frame, int w, int h) {
+#ifdef GOLDFISH_HALLER_FULL
+    // The 3.5-inch target has no legacy page reader. Haller-2 Lite reads the
+    // captured still after the user takes the picture; it must not call the
+    // excluded legacy page finder on live camera frames.
+    (void)frame;
+    (void)w;
+    (void)h;
+    seed_miss = SEED_MISSED;
+    return false;
+#else
     // The QR scanner's buffers make room for the page finder's (the heap holds
     // one or the other); the next frame sets the scanner up again.
     qrscan_free();
@@ -2542,6 +2552,7 @@ static bool page_probe(const uint8_t *frame, int w, int h) {
     secure_zero(&page, sizeof(page));
     seed_miss = found > PAGE_CROWDED ? SEED_CROWDED : SEED_MISSED;
     return found >= PAGE_MIN_WORDS && found <= PAGE_CROWDED;
+#endif
 }
 
 // Out of memory: which step, and the largest block left (found by trying),
@@ -4257,7 +4268,9 @@ static void build_psbt_signed() {
     lv_obj_add_event_cb(qc, qr_full_open_cb, LV_EVENT_CLICKED, nullptr);
     place_bottom(btn_primary(scr, "Done", signed_done_cb));
     show(scr);
+#ifndef GOLDFISH_HALLER_FULL
     if (word_reader_holds(preview_buf)) word_reader_free();   // anim_tick writes a part's text there
+#endif
     signed_long = ur_part_count(signed_len, FRAGMENT_LEN) > SIGNED_MAX_FRAMES;
     qr_size = signed_long ? 3 : 0;   // full screen opens on 3 px, or 6 px
     signed_checksum = ur_checksum(signed_buf, signed_len);

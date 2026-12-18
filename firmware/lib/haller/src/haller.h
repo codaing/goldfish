@@ -20,6 +20,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define HALLER_MAX_WORDS       24
 #define HALLER_MAX_CANDIDATES  30
 #define HALLER_NO_WORD         0xFFFF   /* no BIP39 word (empty suggestion, unread candidate) */
@@ -186,4 +190,9 @@ int haller_check_code(const uint16_t *words, int count, char out[8]);
 const char *haller_bip39_word(uint16_t index);         /* static table of the 2 048 words */
 int haller_bip39_index(const char *word);              /* -1 if not a BIP39 word */
 const char *haller_error_text(int error);
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif

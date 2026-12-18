@@ -8,8 +8,8 @@
 #include <cstdint>
 
 extern "C" {
-extern const uint8_t haller_weights[];
-extern const uint8_t haller_weights_end[];
+extern const uint8_t hw8_weights[];
+extern const uint8_t hw8_weights_end[];
 }
 
 namespace {
@@ -138,9 +138,9 @@ int haller_full_read(const uint8_t *photo, int width, int height, int stride,
     scratch_memory = arena_base + reserved;
     scratch_capacity = scratch_size - reserved;
 
-    const size_t weights_size = (size_t)(haller_weights_end - haller_weights);
+    const size_t weights_size = (size_t)(hw8_weights_end - hw8_weights);
     if (!model) {
-        const int open_rc = haller_model_open_lite(&model, haller_weights, weights_size,
+        const int open_rc = haller_model_open_lite(&model, hw8_weights, weights_size,
                                                    model_storage, model_storage_size);
         if (open_rc != HALLER_OK) {
             model = nullptr;
