@@ -2720,6 +2720,7 @@ static void page_tick(lv_timer_t *t) {
     word_reader_free();
     page_make_slots();
     ui_goto(UI_PAGE_REVIEW);
+#endif
 }
 
 // Back while reading, or Retake: stop, and take another picture.
@@ -2759,7 +2760,6 @@ static void page_found_read_cb(lv_event_t *) { ui_page_found_read(); }
 
 // The photo as the preview showed it, each word found boxed (amber: a gap
 // where a word should be), so a bad picture is retaken before the slow part.
-#endif
 
 static void build_page_found() {
     lv_obj_t *scr = screen();
