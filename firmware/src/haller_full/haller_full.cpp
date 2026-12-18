@@ -120,6 +120,10 @@ int haller_full_read(const uint8_t *photo, int width, int height, int stride,
     if (scratch_size < required_scratch || search_bytes < required_review)
         return HALLER_ERR_MEMORY;
 
+    if (haller_model_memory_size_lite() > sizeof model_storage ||
+        haller_context_size() > sizeof context_storage)
+        return HALLER_ERR_MEMORY;
+
     const size_t weights_size = (size_t)(haller_weights_end - haller_weights);
     if (!model) {
         const int open_rc = haller_model_open_lite(&model, haller_weights, weights_size,
