@@ -2567,11 +2567,24 @@ static void page_oom(const char *what) {
 // it to the list (a word can take a second on the board).
 #ifdef GOLDFISH_HALLER_FULL
 static void haller_ui_progress(const haller_progress *p, void *) {
+    const char *stage = "Reading backup";
+    switch (p->stage) {
+        case HALLER_STAGE_LOAD: stage = "Loading Haller model"; break;
+        case HALLER_STAGE_FIND: stage = "Finding backup page"; break;
+        case HALLER_STAGE_CLOSER: stage = "Straightening page"; break;
+        case HALLER_STAGE_LINES: stage = "Finding word rows"; break;
+        case HALLER_STAGE_NUMBERS: stage = "Reading row numbers"; break;
+        case HALLER_STAGE_ORDER: stage = "Ordering words"; break;
+        case HALLER_STAGE_WORDS: stage = "Recognizing words"; break;
+        case HALLER_STAGE_REREAD: stage = "Checking uncertain words"; break;
+        case HALLER_STAGE_FINGERPRINT: stage = "Checking fingerprint"; break;
+        case HALLER_STAGE_CODE: stage = "Checking Word Check Code"; break;
+    }
     char msg[56];
     if (p->total > 0)
-        snprintf(msg, sizeof msg, "Haller-2 stage %d · %d/%d", p->stage, p->done, p->total);
+        snprintf(msg, sizeof msg, "%s %d/%d", stage, p->done, p->total);
     else
-        snprintf(msg, sizeof msg, "Haller-2 stage %d · %d%%", p->stage, (int)(p->fraction * 100.0f));
+        snprintf(msg, sizeof msg, "%s %d%%", stage, (int)(p->fraction * 100.0f));
     scan_status("Reading backup", msg, AMBER);
     lv_refr_now(nullptr);
 }
@@ -2600,7 +2613,11 @@ static void page_tick(lv_timer_t *t) {
         const haller_result *hr = haller_full_result();
         if (!hr || !hr->count || hr->count > PAGE_MAX_WORDS) {
             ncands = 0;
-            page_err = "Haller-2 couldn't find a seed page";
+            if (hr && hr->failure == HALLER_FAILURE_CARD_CUT_OFF) page_err = "Card edge is outside the frame";
+            else if (hr && hr->failure == HALLER_FAILURE_WORDS_CUT_OFF) page_err = "Some words are cut off";
+            else if (hr && hr->failure == HALLER_FAILURE_TOO_SMALL) page_err = "Move closer to the backup";
+            else if (hr && hr->failure == HALLER_FAILURE_WRONG_COUNT) page_err = "Could not identify 12 or 24 words";
+            else page_err = "Haller-2 couldn't find a seed page";
         } else {
             ncands = hr->count;
             page.n = ncands;
@@ -2743,7 +2760,9 @@ bool ui_page_found_read() {
         const haller_word &w = hr->words[i];
         const int best = w.word == HALLER_NO_WORD ? -1 : (int)w.word;
         const int word = best >= 0 && !w.doubtful ? best : -1;
-        const int guess = best >= 0 ? best : (w.candidates ? (int)w.candidate[0] : -1);
+        const int code_guess = hr->suggestion[i] == HALLER_NO_WORD ? -1 : (int)hr->suggestion[i];
+        const int guess = code_guess >= 0 ? code_guess :
+                          best >= 0 ? best : (w.candidates ? (int)w.candidate[0] : -1);
         slots[i] = {int16_t(word), int8_t(i), false, int16_t(guess)};
     }
     ui_goto(UI_PAGE_REVIEW);
@@ -3019,8 +3038,10 @@ static void build_page_review() {
         } else if (hr && hr->fingerprint == HALLER_LINE_MATCH) {
             snprintf(status, sizeof status, "Fingerprint verified");
             sc = GREEN;
-        } else if (hr && hr->fingerprint == HALLER_LINE_MISMATCH) {
-            snprintf(status, sizeof status, "Checksum valid · fingerprint mismatch");
+        } else if (hr && (hr->fingerprint == HALLER_LINE_MISMATCH ||
+                              hr->check_code == HALLER_LINE_MISMATCH)) {
+            snprintf(status, sizeof status, hr->fingerprint == HALLER_LINE_MISMATCH ?
+                     "Checksum valid · fingerprint mismatch" : "Checksum valid · WCC mismatch");
             sc = AMBER;
         } else {
             snprintf(status, sizeof status, "%d words · checksum valid", nslots);
