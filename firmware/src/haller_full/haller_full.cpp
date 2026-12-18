@@ -1,6 +1,5 @@
 #include "haller_full.h"
 
-#include <Arduino.h>
 #include <wally_bip32.h>
 #include <wally_bip39.h>
 
@@ -11,7 +10,6 @@
 extern "C" {
 extern const uint8_t haller_weights[];
 extern const uint8_t haller_weights_end[];
-int64_t haller_platform_now_us(void) { return (int64_t)micros(); }
 }
 
 namespace {

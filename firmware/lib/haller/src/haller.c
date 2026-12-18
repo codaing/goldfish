@@ -16,10 +16,10 @@
 #endif
 #ifdef ESP_PLATFORM
 #include "esp_timer.h"
-#elif !defined(HALLER_RP2350)
-#include <time.h>
+#elif defined(HALLER_RP2350)
+#include "pico/time.h"
 #else
-extern int64_t haller_platform_now_us(void);
+#include <time.h>
 #endif
 
 /* ---------- memory ---------- */
@@ -603,7 +603,7 @@ static int64_t now_us(void)
 #ifdef ESP_PLATFORM
     return esp_timer_get_time();
 #elif defined(HALLER_RP2350)
-    return haller_platform_now_us();
+    return (int64_t)time_us_64();
 #else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
