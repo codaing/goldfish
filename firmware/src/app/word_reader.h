@@ -13,6 +13,9 @@
 // BIP-39 word (and the first 4 letters of the longer ones, the usual short
 // form) is scored by its best path through those probabilities (CTC), and the
 // best word is offered only if it clearly beats the runner-up.
+// On Haller-enabled builds, uncertain Goldfish readings are also tried with
+// the Haller-2 Lite network, native crop and CTC dictionary decoder. A Haller
+// result must have its own (higher) score lead; the models are never summed.
 //
 // Integer maths (int8 weights, int16 activations), bit for bit the same as
 // qforward() in export_words.py. Strips and buffers can show seed words:
@@ -39,7 +42,7 @@ void word_reader_free();
 bool word_reader_holds(const void *lend);   // initialised with this loan
 
 // allowed: which word indexes may be picked (nullptr = all). True when the
-// best word leads by WR_MIN_MARGIN; out is filled either way.
+// best word leads by its reader's threshold; out is filled either way.
 bool word_reader_read(const uint8_t *strip, bool (*allowed)(int), WordResult *out);
 
 // The k (2..WR_TOPK) likeliest words for a strip, best first: their indexes

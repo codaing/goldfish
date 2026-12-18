@@ -1,0 +1,8 @@
+{
+  "name": "haller",
+  "version": "2.0.0",
+  "license": "MIT",
+  "build": {
+    "flags": ["-O2", "-ffp-contract=off", "-DHW_LEAN_WORD", "-DHW_PARALLEL", "-DHW8_GROUP=2", "-ffunction-sections", "-fdata-sections"]
+  }
+}

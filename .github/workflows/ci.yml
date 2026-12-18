@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master, 'waveshare-rp2350-touch-lcd-3-5']
+    branches: [master, 'waveshare-rp2350-touch-lcd-3-5', 'waveshare-haller-handwriting']
   pull_request:
 
 concurrency:
@@ -46,6 +46,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libx11-dev
       - name: Unit tests
         run: pio test -e test
+      - name: Haller handwriting tests
+        run: pio test -e test_haller
       - name: End-to-end tests
         run: uv run --with-requirements e2e/requirements.txt pytest e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
