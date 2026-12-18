@@ -2759,6 +2759,8 @@ static void page_found_read_cb(lv_event_t *) { ui_page_found_read(); }
 
 // The photo as the preview showed it, each word found boxed (amber: a gap
 // where a word should be), so a bad picture is retaken before the slow part.
+#endif
+
 static void build_page_found() {
     lv_obj_t *scr = screen();
 #ifdef GOLDFISH_HALLER_FULL
@@ -2793,7 +2795,6 @@ static void build_page_reading() {
     if (page_timer) lv_timer_delete(page_timer);
     page_timer = lv_timer_create(page_tick, 10, nullptr);
 
-#endif
 }
 
 // ---- the list
