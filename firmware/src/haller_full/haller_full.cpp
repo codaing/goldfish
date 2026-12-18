@@ -15,8 +15,12 @@ int64_t haller_platform_now_us(void) { return (int64_t)micros(); }
 }
 
 namespace {
-alignas(16) static uint8_t model_storage[4096];
-alignas(16) static uint8_t context_storage[2048];
+static uint8_t *arena_base;
+static size_t arena_size;
+static uint8_t *model_storage;
+static size_t model_storage_size;
+static uint8_t *context_storage;
+static size_t context_storage_size;
 static haller_model *model;
 static haller_ctx *context;
 static haller_result result;
@@ -88,20 +92,24 @@ static void release_read_memory(bool wipe_photo)
         wipe_bytes(search_raw, search_bytes + 15);
         free(search_raw);
     }
-    if (scratch_memory && scratch_capacity)
-        wipe_bytes(scratch_memory, scratch_capacity);
+    if (arena_base && arena_size)
+        wipe_bytes(arena_base, arena_size);
     if (wipe_photo && photo_memory && photo_stride > 0 && photo_height > 0)
         wipe_bytes((void *)photo_memory, (size_t)photo_stride * photo_height);
 
     memo_raw = search_raw = nullptr;
     memo_memory = search_memory = nullptr;
     scratch_memory = nullptr;
+    arena_base = nullptr;
+    arena_size = 0;
+    model_storage = context_storage = nullptr;
+    model_storage_size = context_storage_size = 0;
+    model = nullptr;
     memo_bytes = scratch_bytes = search_bytes = scratch_capacity = 0;
     photo_memory = nullptr;
     photo_width = photo_height = photo_stride = 0;
     active = false;
     wipe_bytes(&result, sizeof result);
-    wipe_bytes(context_storage, sizeof context_storage);
 }
 } // namespace
 
@@ -120,17 +128,25 @@ int haller_full_read(const uint8_t *photo, int width, int height, int stride,
     if (scratch_size < required_scratch || search_bytes < required_review)
         return HALLER_ERR_MEMORY;
 
-    if (haller_model_memory_size_lite() > sizeof model_storage ||
-        haller_context_size() > sizeof context_storage)
+    model_storage_size = haller_model_memory_size_lite();
+    context_storage_size = haller_context_size();
+    arena_base = (uint8_t *)scratch;
+    arena_size = scratch_size;
+    const size_t reserved = model_storage_size + context_storage_size;
+    if (reserved > scratch_size || scratch_size - reserved < scratch_bytes)
         return HALLER_ERR_MEMORY;
+    model_storage = arena_base;
+    context_storage = arena_base + model_storage_size;
+    scratch_memory = arena_base + reserved;
+    scratch_capacity = scratch_size - reserved;
 
     const size_t weights_size = (size_t)(haller_weights_end - haller_weights);
     if (!model) {
         const int open_rc = haller_model_open_lite(&model, haller_weights, weights_size,
-                                                   model_storage, sizeof model_storage);
+                                                   model_storage, model_storage_size);
         if (open_rc != HALLER_OK) {
             model = nullptr;
-            wipe_bytes(model_storage, sizeof model_storage);
+            release_read_memory(false);
             return open_rc;
         }
     }
@@ -142,15 +158,13 @@ int haller_full_read(const uint8_t *photo, int width, int height, int stride,
         return HALLER_ERR_MEMORY;
     }
 
-    scratch_memory = scratch;
-    scratch_capacity = scratch_size;
     photo_memory = photo;
     photo_width = width;
     photo_height = height;
     photo_stride = stride;
 
     const int init_rc = haller_init_parts(&context, model,
-                                          context_storage, sizeof context_storage,
+                                          context_storage, context_storage_size,
                                           memo_memory, memo_bytes,
                                           scratch_memory, scratch_bytes,
                                           search_memory, search_bytes,
@@ -174,7 +188,6 @@ int haller_full_read(const uint8_t *photo, int width, int height, int stride,
 void haller_full_wipe(void)
 {
     release_read_memory(true);
-    wipe_bytes(model_storage, sizeof model_storage);
     model = nullptr;
 }
 
