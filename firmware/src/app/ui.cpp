@@ -2572,7 +2572,7 @@ static void haller_ui_progress(const haller_progress *p, void *) {
         snprintf(msg, sizeof msg, "Haller-2 stage %d · %d/%d", p->stage, p->done, p->total);
     else
         snprintf(msg, sizeof msg, "Haller-2 stage %d · %d%%", p->stage, (int)(p->fraction * 100.0f));
-    scan_status("Reading backup", msg, true);
+    scan_status("Reading backup", msg, AMBER);
     lv_refr_now(nullptr);
 }
 #endif
