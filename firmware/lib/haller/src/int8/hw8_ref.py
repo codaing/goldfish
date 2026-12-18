@@ -81,6 +81,9 @@ def cmd_pack(a):
                     sys.exit(f"{prefix}{n}: a multiplier is not positive")
                 items.append((f"{prefix[0]}8.{n}.bias", entries[f"{prefix}{n}.bias"]))
                 items.append((f"{prefix[0]}8.{n}.mul", entries[f"{prefix}{n}.mul"]))
+    # The full Haller engine also needs its BIP39 trie, channel mapping and
+    # detector calibration. Keep every non-network entry from the source blob.
+    items.extend((name, value) for name, value in entries.items() if not name.startswith(("D.", "R.")))
     blob = pack(items)
     with open(a.out, "wb") as f:
         f.write(blob)
