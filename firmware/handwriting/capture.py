@@ -165,13 +165,13 @@ def right_word(text, word):
     return word == text or (len(text) == 4 and word.startswith(text))
 
 
-def board_read(path):
-    """The firmware's Haller page + word pipeline, with its 86,400-byte search arena."""
-    cli = os.path.join(HERE, "out", "board_cli")
+def ensure_native_tools():
+    """Build both Haller diagnostics from current firmware sources when stale."""
+    board_cli = os.path.join(HERE, "out", "board_cli")
+    page_cli = os.path.join(HERE, "out", "page_cli")
     fw = os.path.abspath(os.path.join(HERE, ".."))
     sources = [
-        os.path.join(HERE, "board_cli.cpp"), os.path.join(HERE, "build.sh"),
-        os.path.join(HERE, "native_parallel.cpp")
+        os.path.join(HERE, name) for name in ("board_cli.cpp", "page_cli.cpp", "build.sh", "native_parallel.cpp")
     ]
     sources += [os.path.join(fw, "src", "app", name) for name in (
         "page_reader.cpp", "page_reader.h", "haller_detector.c", "haller_page.cpp",
@@ -185,9 +185,22 @@ def board_read(path):
         os.path.join(fw, ".pio", "haller", "haller-2-board.bin")
     ]
     newest = max((os.path.getmtime(p) for p in sources if os.path.exists(p)), default=0)
-    if not os.path.exists(cli) or os.path.getmtime(cli) < newest:
+    if any(not os.path.exists(cli) or os.path.getmtime(cli) < newest for cli in (board_cli, page_cli)):
         subprocess.run([os.path.join(HERE, "build.sh")], check=True)
+    return board_cli, page_cli
+
+
+def board_read(path):
+    """The firmware's Haller page + word pipeline on its 240x180 preview."""
+    cli, _ = ensure_native_tools()
     out = subprocess.run([cli, path, "0", "0", "0", "0"], capture_output=True, text=True, check=True).stdout
+    return json.loads(out.splitlines()[0]).get("words", [])
+
+
+def page_read(path, max_side=480):
+    """Haller detection on the supplied image at up to its full native resolution."""
+    _, cli = ensure_native_tools()
+    out = subprocess.run([cli, str(max_side), path], capture_output=True, text=True, check=True).stdout
     return json.loads(out.splitlines()[0]).get("words", [])
 
 
@@ -294,7 +307,9 @@ def issues(ser, args, key):
             preview_words = board_read(os.path.join(d, f"{name}_still.png"))
             preview_counts = draw_issue(shot["still"], preview_words, seed,
                                         os.path.join(d, f"{name}_still_boxes.png"))
-            zoom_words = board_read(os.path.join(d, f"{name}_zoom.png"))
+            # Unlike board_read(), this deliberately runs Haller on the actual
+            # 480x360 sensor image, without shrinking it back to the preview.
+            zoom_words = page_read(os.path.join(d, f"{name}_zoom.png"), 480)
             zoom_counts = draw_issue(shot["zoom"], zoom_words, seed, os.path.join(d, f"{name}_boxes.png"))
             score = sharpness(shot["zoom"])
             entry = {"file": f"{name}_still.png", "zoom_file": f"{name}_zoom.png",
