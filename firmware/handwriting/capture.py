@@ -320,7 +320,9 @@ def main():
     key = json.load(open(args.key)) if os.path.exists(args.key) else {}
     if args.issues:
         drain(ser)
-        ser.write(f"e {args.max_exp or 217}\n".encode())
+        # Match Scan seed's four-band (40 ms) exposure unless overridden.
+        ser.write(f"e {args.max_exp or 868}\n".encode())
+        ser.write(f"a {args.frames or 1}\n".encode())
         return issues(ser, args, key)
     if not args.light:
         raise SystemExit("--light <name>: one folder per light setup, so each is scored apart")
