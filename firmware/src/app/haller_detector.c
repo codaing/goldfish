@@ -557,7 +557,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     // If exactly one word is missing from a valid 12/24-word count, recover a
     // single obvious vertical gap as a guessed box. It is shown for manual review
     // and never accepted as a word unless the existing reader actually reads it.
-    if (mapped && count < PAGE_MAX_WORDS && (count == 23 || count == 11)) {
+    if (count < PAGE_MAX_WORDS && (count == 23 || count == 11)) {
         double best_ratio = 1.25;
         int insert_at = -1;
         PageWord guess = {0};
@@ -594,6 +594,33 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
                 guess.v1 = (float)(center_v + height * 0.5);
                 guess.u_text = guess.u0;
                 guess.column = col;
+                guess.guessed = true;
+            }
+        }
+        // If there is no clear internal gap, reserve the missing slot at the
+        // end of the shorter column. The user can place/correct it in review.
+        if (insert_at < 0) {
+            int short_col = ncols > 1 && col_n[1] < col_n[0] ? 1 : 0;
+            int last = -1, previous = -1;
+            for (int i = 0; i < page->n; i++)
+                if (page->words[i].column == short_col) previous = last, last = i;
+            if (last >= 0) {
+                const PageWord *a = previous >= 0 ? &page->words[previous] : &page->words[last];
+                const PageWord *b = &page->words[last];
+                const double height = 0.5 * ((a->v1 - a->v0) + (b->v1 - b->v0));
+                const double width = 0.5 * ((a->u1 - a->u0) + (b->u1 - b->u0));
+                const double gap = previous >= 0
+                    ? 0.5 * (b->v0 + b->v1 - a->v0 - a->v1)
+                    : 1.5 * height;
+                const double center_u = 0.5 * (b->u0 + b->u1);
+                const double center_v = 0.5 * (b->v0 + b->v1) + gap;
+                insert_at = last + 1;
+                guess.u0 = (float)(center_u - width * 0.5);
+                guess.u1 = (float)(center_u + width * 0.5);
+                guess.v0 = (float)(center_v - height * 0.5);
+                guess.v1 = (float)(center_v + height * 0.5);
+                guess.u_text = guess.u0;
+                guess.column = short_col;
                 guess.guessed = true;
             }
         }
