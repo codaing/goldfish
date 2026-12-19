@@ -543,11 +543,11 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
             for (int i = 0; i < n - 1; i++) {
                 const double ratio = gaps[i] / typical;
                 if (ratio <= best_ratio) continue;
-                const PageWord &a = page->words[ids[i]], &b = page->words[ids[i + 1]];
-                const double ha = a.v1 - a.v0, hb = b.v1 - b.v0;
-                const double height = 0.5 * (ha + hb), width = 0.5 * ((a.u1 - a.u0) + (b.u1 - b.u0));
-                const double center_u = 0.25 * (a.u0 + a.u1 + b.u0 + b.u1);
-                const double center_v = 0.25 * (a.v0 + a.v1 + b.v0 + b.v1);
+                const PageWord *a = &page->words[ids[i]], *b = &page->words[ids[i + 1]];
+                const double ha = a->v1 - a->v0, hb = b->v1 - b->v0;
+                const double height = 0.5 * (ha + hb), width = 0.5 * ((a->u1 - a->u0) + (b->u1 - b->u0));
+                const double center_u = 0.25 * (a->u0 + a->u1 + b->u0 + b->u1);
+                const double center_v = 0.25 * (a->v0 + a->v1 + b->v0 + b->v1);
                 if (gaps[i] < 1.45 * height) continue;
                 best_ratio = ratio;
                 insert_at = ids[i + 1];
