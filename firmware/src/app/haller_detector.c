@@ -1,7 +1,11 @@
 // Haller-2 Lite full-frame detector and Haller's word-layout engine.
 // The Haller native sources are vendored unchanged; this is the Goldfish board adapter.
+#ifndef HW_LEAN_SEARCH
 #define HW_LEAN_SEARCH
+#endif
+#ifndef HW_LEAN_RESAMPLE
 #define HW_LEAN_RESAMPLE
+#endif
 #define HW_BOX_CAPACITY 80
 #define HW_MAPS_VALUES 4096
 #define HW_LINK_Q 8
