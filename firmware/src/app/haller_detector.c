@@ -50,10 +50,6 @@ static const double BOX_MARGINS[3] = {0.15, 0.5, 0.5}; // a little room for fain
 static hw8_detector detector;
 static bool detector_opened;
 static uint8_t memo_buffer[512] __attribute__((aligned(16)));
-// The 240x180 board path needs at most SCRATCH_BYTES. Keep this arena in
-// static storage: the camera/UI heap can be fragmented and cannot reliably
-// provide one contiguous 64 KiB malloc after the LVGL and QR screens run.
-static uint8_t board_scratch[SCRATCH_BYTES] __attribute__((aligned(8)));
 static char page_diagnostic[48];
 static void page_diag(const char *s) { snprintf(page_diagnostic, sizeof(page_diagnostic), "%s", s); }
 const char *page_find_diagnostic(void) { return page_diagnostic; }
@@ -446,7 +442,7 @@ static bool page_from_layout(const hw_layout *layout, int w, int h, Page *page) 
 bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page) {
     page_diag("Starting");
     if (page) memset(page, 0, sizeof(*page));
-    if (!gray || !page || w < 8 || h < 8 || !search || search_size < 32 * 1024) { page_diag("Invalid input/workspace"); return false; }
+    if (!gray || !page || w < 8 || h < 8 || !search || search_size < 20 * 1024) { page_diag("Invalid input/workspace"); return false; }
     HDBG("HALLER page input=%dx%d search=%u\n", w, h, (unsigned)search_size);
     if (!open_detector()) {
         page_diag("Detector weights failed");
@@ -461,19 +457,30 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         wipe(search, search_size);
         return false;
     }
-    // The board's fixed-size camera image fits the statically reserved arena.
-    // Larger native diagnostic fixtures retain the dynamically sized path.
-    const bool static_scratch = scratch_size <= sizeof(board_scratch);
-    void *scratch = static_scratch ? board_scratch : malloc(scratch_size);
+    // The board lends the camera's 86,400-byte frame buffer as disposable
+    // workspace. The original still has already been copied to preview_buf,
+    // so split that buffer into Haller's search arena and detector scratch.
+    // This avoids both a 64 KiB heap allocation and a 64 KiB static-RAM cost.
+    uint8_t *aligned_search = (uint8_t *)(((uintptr_t)search + 7) & ~(uintptr_t)7);
+    const size_t offset = (size_t)(aligned_search - (uint8_t *)search);
+    size_t usable_search = search_size > offset ? search_size - offset : 0;
+    const bool shared_workspace = usable_search >= (size_t)SCRATCH_BYTES + 20 * 1024;
+    void *scratch = NULL;
+    bool allocated_scratch = false;
+    if (shared_workspace) {
+        usable_search -= SCRATCH_BYTES;
+        scratch = aligned_search + usable_search;
+        scratch_size = SCRATCH_BYTES;
+        memset(scratch, 0, scratch_size);
+    } else {
+        scratch = malloc(scratch_size);
+        allocated_scratch = true;
+    }
     if (!scratch) {
         page_diag("Scratch allocation failed");
         wipe(search, search_size);
         return false;
     }
-    if (static_scratch) memset(scratch, 0, sizeof(board_scratch));
-    uint8_t *aligned_search = (uint8_t *)(((uintptr_t)search + 7) & ~(uintptr_t)7);
-    const size_t offset = (size_t)(aligned_search - (uint8_t *)search);
-    const size_t usable_search = search_size > offset ? search_size - offset : 0;
     bool ok = false;
 
     hw_settings settings = hw_settings_default;
@@ -503,7 +510,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
 
     wipe(memo_buffer, sizeof(memo_buffer));
     hw_ctx ctx = {0};
-    if (usable_search < 24 * 1024 ||
+    if (usable_search < 20 * 1024 ||
         hw_ctx_init(&ctx, &settings, &engine, memo_buffer, sizeof(memo_buffer),
                     aligned_search, usable_search, scratch, scratch_size)) { page_diag("Haller context init"); goto done; }
 #ifdef HALLER_DEBUG
@@ -555,7 +562,7 @@ done:
     wipe(&ctx, sizeof(ctx));
     wipe(memo_buffer, sizeof(memo_buffer));
     wipe(scratch, scratch_size);
-    if (!static_scratch) free(scratch);
+    if (allocated_scratch) free(scratch);
     wipe(search, search_size);
     return ok;
 }
