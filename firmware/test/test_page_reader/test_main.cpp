@@ -45,6 +45,26 @@ void tearDown() {
     word_reader_free();
 }
 
+// A printed 12-word BIP39 seed in two columns. This exercises the production
+// photo detector and layout engine; it deliberately does not test recognition.
+static void test_detect_printed_seed_image() {
+    int w, h, n;
+    uint8_t *img = stbi_load("sim/samples/printed_seed_12.png", &w, &h, &n, 1);
+    TEST_ASSERT_NOT_NULL(img);
+    Page detected = {};
+    const bool ok = page_find(img, w, h, &detected);
+    stbi_image_free(img);
+    TEST_ASSERT_TRUE(ok);
+    int found = 0, guessed = 0;
+    for (int i = 0; i < detected.n; i++) {
+        if (detected.words[i].guessed) guessed++;
+        else found++;
+    }
+    printf("printed seed: %d word boxes found, %d guessed\n", found, guessed);
+    TEST_ASSERT_EQUAL(12, found);
+    TEST_ASSERT_EQUAL(0, guessed);
+}
+
 // Every word offered is the right one, in reading order (left column top to
 // bottom, then the right one), and nearly all of them are offered.
 static void test_reads_page_in_order() {
@@ -618,6 +638,7 @@ static void test_fit_slots() {
 
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_detect_printed_seed_image);
     RUN_TEST(test_reads_page_in_order);
     RUN_TEST(test_board_sized_bands);
     RUN_TEST(test_band_shift);

@@ -46,7 +46,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libx11-dev
       - name: Unit tests
         run: pio test -e test
-      - name: Haller page detection and reader tests
+      - name: Haller page detection (printed seed image) and reader tests
         run: pio test -e test_page_reader
       - name: Haller-2 Lite word-reader adapter smoke test
         run: pio test -e test_haller
@@ -72,10 +72,6 @@ jobs:
             artifact: firmware-rp2350-touch-lcd-2
           - target: rp2350_touch_lcd_3_5
             artifact: firmware-rp2350-touch-lcd-3-5
-          - target: haller_selftest
-            artifact: haller-2-lite-selftest-2-inch
-          - target: haller_selftest_3_5
-            artifact: haller-2-lite-selftest-3-5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

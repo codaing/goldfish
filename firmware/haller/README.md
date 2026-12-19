@@ -15,7 +15,7 @@ Goldfish continues to review and validate the resulting words.
 
 ## Status
 
-The int8 detector and reader self-test has now been run on a physical Waveshare board; the four detector/reader output hashes matched the published reference in both one-core and two-core modes. This verifies the network kernels, not camera handwriting accuracy. Where each statement comes from:
+The host/QEMU Haller self-test checks that the int8 detector and reader produce the same output bits across execution paths. CI also runs the production page detector and layout engine against a 12-word printed BIP39 seed image, checking that all 12 word regions are found. This image test checks detection and geometry, not word recognition or seed verification.
 
 - **Same bits on the computer and on a Cortex-M33** (tested here, `haller/selftest/`): the 8-bit detector and
   reader give the same output bits on a computer and on an emulated Cortex-M33 (QEMU, machine `mps2-an505`, with the
@@ -49,10 +49,9 @@ All paths are relative to `firmware/`.
 | `lib/haller/library.json` | PlatformIO library: the Haller page/layout engine and the 8-bit networks (`native/int8/hw8.c`) |
 | `haller/vendor.sh` | makes the copy and records the git tree id of the copied directory |
 | `haller/weights.py` | downloads, checks and converts the weights (below) |
-| `haller/pio_weights.py` | PlatformIO pre-build script of the env `haller_selftest`: makes the weights at build time |
-| `haller/selftest/` | self test of the networks, shared by the computer, QEMU and board builds; `expected.txt` holds its hashes |
-| `src/haller/weights.S` | shared, flash-resident Haller-2 Lite weights for the signer and self-test |
-| `src/haller_selftest/`, envs `haller_selftest` and `haller_selftest_3_5` | the self test as a board program, with the matching panel driver and visible progress screen |
+| `haller/pio_weights.py` | PlatformIO pre-build script: makes the weights at build time |
+| `haller/selftest/` | host and QEMU self-test of the networks; `expected.txt` holds its hashes |
+| `src/haller/weights.S` | shared, flash-resident Haller-2 Lite weights for the signer firmware |
 | `haller/tests/` | tests run on a computer |
 | `haller/comparison/` | a script that runs Goldfish's word reader and Haller-2 lite on the same pictures ([README](comparison/README.md)) |
 
@@ -97,19 +96,12 @@ On the board:
 pio test -e test_haller                       # synthetic native adapter smoke test
 pio run -e rp2350_touch_lcd_2                  # signer with Haller-2 Lite word reader
 pio run -e rp2350_touch_lcd_3_5                # 3.5-inch signer with Haller-2 Lite word reader
-pio run -e haller_selftest                     # 2-inch int8 kernel self-test
-pio run -e haller_selftest_3_5                 # 3.5-inch int8 kernel self-test
 ```
 
 **Choose the firmware for the exact board model.** These are different pin maps and panel controllers; the
-2-inch UF2 is not interchangeable with the 3.5-inch board's UF2. Each build includes the matching LCD driver
-and backlight, and shows startup, per-test progress, and PASS/FAIL on the screen. This replaces the signer until
-you flash it again. Hold BOOT while plugging in the board, copy the matching
-`.pio/build/<target>/firmware.uf2` to the drive that appears, and let it reboot. The test runs without needing
-a USB serial monitor; its hash report is sent if a serial monitor connects within 15 seconds after the tests
-finish. The same hashes as `haller/selftest/expected.txt` mean that the board computes the same bits as the
-computer. To restore the signer, build the matching production target (`rp2350_touch_lcd_2` or
-`rp2350_touch_lcd_3_5`) and flash its UF2 the same way.
+2-inch UF2 is not interchangeable with the 3.5-inch board's UF2. Build the matching production target
+(`rp2350_touch_lcd_2` or `rp2350_touch_lcd_3_5`). To install it, hold BOOT while plugging in the board, copy the
+matching `.pio/build/<target>/firmware.uf2` to the drive that appears, and let it reboot.
 
 ## Licenses
 
