@@ -466,6 +466,31 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         ok = page_from_boxes(&ctx, d, w, h, page);
     }
 
+    // A portrait sheet can occupy only the middle of the landscape camera
+    // preview. If the full-frame pass did not yield words or a card ROI,
+    // give Haller one more pass on a centered 70%-width crop. This is only
+    // an ROI hint: all word boxes and reading order still come from Haller.
+    if (!ok && w > h) {
+        const int rw = w * 7 / 10;
+        const int region[4] = {(w - rw) / 2, 0, (w + rw) / 2, h};
+        if (!hw_ctx_photo(&ctx, gray, w, h) && detect(&ctx, region, scratch, SCRATCH_BYTES, &d)) {
+            ctx.det = d;
+            hw_layout zoom_layout = {0};
+            hw_not_found zoom_nf = {0};
+            const hw_arena zoom_before = ctx.search;
+            const int zoom_boxes = ctx.nboxes;
+            const int zoom_found = hw_find_words(&ctx, 0, 0, &zoom_layout, &zoom_nf);
+            if (zoom_found > 0 && page_from_layout(&zoom_layout, &settings, w, h, page)) {
+                ok = true;
+            } else {
+                ctx.search = zoom_before;
+                ctx.nboxes = zoom_boxes;
+                ctx.det = d;
+                ok = page_from_boxes(&ctx, d, w, h, page);
+            }
+        }
+    }
+
 done:
     if (!ok) memset(page, 0, sizeof(*page));
     wipe(&ctx, sizeof(ctx));
