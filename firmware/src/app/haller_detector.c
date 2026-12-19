@@ -1,6 +1,7 @@
 // Haller-2 Lite full-frame detector and Haller's word-layout engine.
 // The Haller native sources are vendored unchanged; this is the Goldfish board adapter.
 #define HW_LEAN_SEARCH
+#define HW_LEAN_RESAMPLE
 #define HW_BOX_CAPACITY 80
 #define HW_MAPS_VALUES 4096
 #define HW_LINK_Q 8
@@ -56,23 +57,9 @@ static int round_half_even(double x) {
     return (int)lo;
 }
 
-static int median_gray(const uint8_t *p, int w, int h, int stride) {
-    uint32_t hist[256] = {0};
-    const size_t n = (size_t)w * h;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) hist[p[(size_t)y * stride + x]]++;
-    size_t target = n / 2, seen = 0;
-    for (int v = 0; v < 256; v++) {
-        seen += hist[v];
-        if (seen > target) return v;
-    }
-    return 0;
-}
-
 typedef struct InputRows {
-    const uint8_t *photo;
-    int stride, x0, y0, src_w, src_h;
-    int dst_w, resized_w, resized_h, ox, oy, fill;
+    hw_resample_stream resampler;
+    int h, ox, oy, width, fill;
 } InputRows;
 
 typedef struct MapSink {
@@ -85,45 +72,29 @@ typedef struct RunContext {
     MapSink sink;
 } RunContext;
 
-static void sample_axis(int out, int src, int dst, int *lo, int *hi, uint32_t *frac) {
-    int64_t q = (((int64_t)(2 * out + 1) * src) << 15) / dst - 32768;
-    if (q <= 0) {
-        *lo = *hi = 0;
-        *frac = 0;
-    } else if (q >= (int64_t)(src - 1) * 65536) {
-        *lo = *hi = src - 1;
-        *frac = 0;
-    } else {
-        *lo = (int)(q >> 16);
-        *hi = *lo + 1;
-        *frac = (uint32_t)(q & 0xffff);
+static int median_of_counts(const size_t *count, size_t n) {
+    const size_t k = (n - 1) / 2;
+    int lo = -1, hi = -1;
+    size_t seen = 0;
+    for (int v = 0; v < 256; v++) {
+        seen += count[v];
+        if (lo < 0 && seen > k) lo = v;
+        if (hi < 0 && seen > k + 1) { hi = v; break; }
     }
+    return n % 2 ? lo : (int)(((double)lo + (double)hi) / 2.0);
 }
 
 static int detector_rows(void *arg, int pass, int y, int n, uint8_t *dst) {
     (void)pass;
-    const RunContext *run = (const RunContext *)arg;
-    const InputRows *r = &run->input;
+    RunContext *run = (RunContext *)arg;
+    InputRows *r = &run->input;
     for (int k = 0; k < n; k++) {
-        uint8_t *row = dst + (size_t)k * r->dst_w;
-        memset(row, r->fill, (size_t)r->dst_w);
+        uint8_t *row = dst + (size_t)k * r->width;
         const int yy = y + k - r->oy;
-        if (yy < 0 || yy >= r->resized_h) continue;
-
-        int y0, y1;
-        uint32_t fy;
-        sample_axis(yy, r->src_h, r->resized_h, &y0, &y1, &fy);
-        const uint8_t *a = r->photo + (size_t)(r->y0 + y0) * r->stride + r->x0;
-        const uint8_t *b = r->photo + (size_t)(r->y0 + y1) * r->stride + r->x0;
-        for (int x = 0; x < r->resized_w; x++) {
-            int x0, x1;
-            uint32_t fx;
-            sample_axis(x, r->src_w, r->resized_w, &x0, &x1, &fx);
-            const uint64_t top = (uint64_t)a[x0] * (65536 - fx) + (uint64_t)a[x1] * fx;
-            const uint64_t bot = (uint64_t)b[x0] * (65536 - fx) + (uint64_t)b[x1] * fx;
-            const uint64_t value = (top * (65536 - fy) + bot * fy + (1ull << 31)) >> 32;
-            row[r->ox + x] = (uint8_t)value;
-        }
+        memset(row, r->fill, (size_t)r->width);
+        if (yy >= 0 && yy < r->h &&
+            hw_resample_stream_row(&r->resampler, yy, row + r->ox))
+            return -1;
     }
     return 0;
 }
@@ -162,16 +133,38 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     const int mh = height / 2, mw = width / 2;
 
     const size_t need = hw8_detector_work_size(&detector, height, width, NULL);
-    if (!need || need > work_size) return false;
+    if (!need) return false;
+
+    hw_arena arena = hw_arena_of(work, work_size);
+    const size_t rs_size = hw_resample_stream_size(pw, ph, rw, rh, 0);
+    void *rs_work = hw_take(&arena, rs_size + 8);
+    uint8_t *line = (uint8_t *)hw_take(&arena, (size_t)rw);
+    void *detector_work = hw_take(&arena, need + 8);
+    if (arena.failed || !rs_work || !line || !detector_work) return false;
+
+    InputRows rows;
+    memset(&rows, 0, sizeof(rows));
+    if (hw_resample_stream_init(&rows.resampler, ctx->photo + (size_t)y0 * ctx->pw + x0,
+                                pw, ph, ctx->pw, rw, rh, 0, rs_work))
+        return false;
+    size_t count[256] = {0};
+    for (int y = 0; y < rh; y++) {
+        if (hw_resample_stream_row(&rows.resampler, y, line)) return false;
+        for (int x = 0; x < rw; x++) count[line[x]]++;
+    }
+    rows.h = rh;
+    rows.ox = ox;
+    rows.oy = oy;
+    rows.width = width;
+    rows.fill = median_of_counts(count, (size_t)rw * rh);
 
     hw_maps *maps = hw_maps_new(&ctx->search, ctx, mh, mw, HW_MAPS_CAPACITY(mh, mw));
     if (!maps) return false;
 
-    InputRows rows = {ctx->photo, ctx->pw, x0, y0, pw, ph, width, rw, rh, ox, oy,
-                      median_gray(ctx->photo + (size_t)y0 * ctx->pw + x0, pw, ph, ctx->pw)};
     MapSink sink = {maps, mw};
     RunContext run = {rows, sink};
-    if (hw8_detector_run(&detector, height, width, detector_rows, detector_map, &run, work, work_size) != HW8_OK)
+    if (hw8_detector_run(&detector, height, width, detector_rows, detector_map,
+                         &run, detector_work, need) != HW8_OK)
         return false;
     if (maps->overflow) return false;
     hw_maps_done(&ctx->search, maps);

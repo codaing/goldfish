@@ -22,7 +22,8 @@
       "-DHW_LINK_Q=8",
       "-DHW_LINE_MEMOS=1",
       "-DHW_DETECTOR_WIDTH=224",
-      "-DHW_DETECTOR_HEIGHT=160"
+      "-DHW_DETECTOR_HEIGHT=160",
+      "-DHW_LEAN_RESAMPLE"
     ]
   }
 }
