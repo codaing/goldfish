@@ -50,7 +50,7 @@ jobs:
         run: pio test -e test
       - name: Haller-2 Lite word-reader adapter smoke test
         run: pio test -e test_haller
-      - name: Haller-2 Lite host tests
+      - name: Haller-2 Lite weights and vendor tests
         run: uv run --with numpy --with pytest python -m pytest haller/tests
       - name: End-to-end tests
         run: uv run --with-requirements e2e/requirements.txt pytest e2e
