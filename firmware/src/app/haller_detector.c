@@ -46,6 +46,7 @@ static void wipe(void *p, size_t n) {
 // streaming resampler work for the 240x180 camera preview, plus row/alignment.
 #define SCRATCH_BYTES (64u * 1024u)
 #define HEIGHT_FACTOR 0.957
+static const double BOX_MARGINS[3] = {0.0, 0.5, 0.5};  // Haller's default box quad: full height, no extra width
 
 static hw8_detector detector;
 static bool detector_opened;
@@ -69,6 +70,28 @@ static int round_half_even(double x) {
     const double f = x - lo;
     if (f > 0.5 || (f == 0.5 && (((long long)lo) & 1))) return (int)lo + 1;
     return (int)lo;
+}
+
+static size_t align8_size(size_t n) { return (n + 7) & ~(size_t)7; }
+
+// The board's 240x180 camera fits in the 64 KiB floor. Native page fixtures
+// can be larger, so size the same streaming-resampler + detector arena for
+// their input instead of failing halfway through detection.
+static size_t scratch_required(int pw, int ph) {
+    const double s0 = DET_W * ph < DET_H * pw ? (double)DET_W / pw : (double)DET_H / ph;
+    const double s1 = DET_H * ph < DET_W * pw ? (double)DET_H / pw : (double)DET_W / ph;
+    const bool turn = s1 > s0;
+    const int width = turn ? DET_H : DET_W;
+    const int height = turn ? DET_W : DET_H;
+    const double sw = (double)width / pw, sh = (double)height / ph;
+    const double scale = sw < sh ? sw : sh;
+    int rw = round_half_even(pw * scale), rh = round_half_even(ph * scale);
+    if (rw < 1) rw = 1;
+    if (rh < 1) rh = 1;
+    const size_t network = hw8_detector_work_size(&detector, height, width, NULL);
+    const size_t resample = hw_resample_stream_size(pw, ph, rw, rh, 0);
+    if (!network || !resample) return 0;
+    return align8_size(resample + 8) + align8_size((size_t)rw) + align8_size(network + 8) + 16;
 }
 
 typedef struct InputRows {
@@ -249,13 +272,13 @@ static void add_extent(Extent *e, const hw_det *d, double u, double v) {
 }
 
 static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
-    const double zero[3] = {0, 0, 0};
+    const double *margins = BOX_MARGINS;
     double q[8];
     Extent e = {0, 0, 0, 0, 0};
     for (int i = 0; i < d->words.n; i++) {
         const hw_obox *b = &HW_BOX(ctx, d->words.id[i]);
         if (b->score <= 0) continue;
-        hw_box_quad(b, zero, q);
+        hw_box_quad(b, margins, q);
         for (int j = 0; j < 4; j++) add_extent(&e, d, q[2 * j], q[2 * j + 1]);
     }
     for (int k = 0; k < d->cards; k++) {
@@ -283,12 +306,12 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
         for (int i = 0; i < d->numbers.n; i++) {
             const hw_obox *b = &HW_BOX(ctx, d->numbers.id[i]);
             if (b->score <= 0) continue;
-            hw_box_quad(b, zero, q);
+            hw_box_quad(b, margins, q);
             for (int j = 0; j < 4; j++) add_extent(&e, d, q[2 * j], q[2 * j + 1]);
         }
         for (int r = HW_LINE_FINGERPRINT; r <= HW_LINE_CODE; r++)
             for (int i = 0; i < d->lines[r].n; i++) {
-                hw_box_quad(&HW_BOX(ctx, d->lines[r].id[i]), zero, q);
+                hw_box_quad(&HW_BOX(ctx, d->lines[r].id[i]), margins, q);
                 for (int j = 0; j < 4; j++) add_extent(&e, d, q[2 * j], q[2 * j + 1]);
             }
     }
@@ -312,9 +335,9 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
 }
 
 static bool box_quad_photo(hw_ctx *ctx, const hw_det *d, int box, double q[8]) {
-    const double zero[3] = {0, 0, 0};
+    const double *margins = BOX_MARGINS;
     double mapq[8];
-    hw_box_quad(&HW_BOX(ctx, box), zero, mapq);
+    hw_box_quad(&HW_BOX(ctx, box), BOX_MARGINS, mapq);
     for (int j = 0; j < 4; j++)
         hw_to_photo(d, mapq[2 * j], mapq[2 * j + 1], &q[2 * j], &q[2 * j + 1]);
     return true;
@@ -372,10 +395,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
         // The detector's boxes are already in raster order. This safe fallback
         // still uses the entire photo when a complex grouping cannot be built.
         count = d->words.n;
-        if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) {
-            HDBG("HALLER page: invalid fallback word count=%d capacity=%d\\n", count, HW_BOX_CAPACITY);
-            return false;
-        }
+        if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) return false;
         for (int i = 0; i < count; i++) flat[i] = d->words.id[i];
         order = NULL;
     }
@@ -383,10 +403,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     double dx_sum = 0, dy_sum = 0, q[8];
     for (int k = 0; k < count; k++) {
         const int idx = order ? order[k] : k;
-        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) {
-            HDBG("HALLER page: invalid first-pass order index=%d count=%d mapped=%d\\n", idx, count, mapped);
-            return false;
-        }
+        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) return false;
         const double dx = (q[2] - q[0]) + (q[4] - q[6]);
         const double dy = (q[3] - q[1]) + (q[5] - q[7]);
         const double len = sqrt(dx * dx + dy * dy);
@@ -400,10 +417,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     page->n = count;
     for (int k = 0; k < count; k++) {
         const int idx = order ? order[k] : k;
-        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) {
-            HDBG("HALLER page: invalid second-pass order index=%d count=%d mapped=%d\\n", idx, count, mapped);
-            return false;
-        }
+        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) return false;
         double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
         for (int j = 0; j < 4; j++) {
             const double x = q[2 * j], y = q[2 * j + 1];
@@ -413,12 +427,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
             if (v < v0) v0 = v;
             if (v > v1) v1 = v;
         }
-        if (u1 <= u0 || v1 <= v0) {
-            HDBG("HALLER page: invalid geometry k=%d idx=%d box=%d q=(%g,%g)(%g,%g)(%g,%g)(%g,%g) bounds=(%g,%g,%g,%g) scale=%g offset=(%d,%d) origin=(%d,%d)\\n",
-                 k, idx, flat[idx], q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], u0, u1, v0, v1,
-                 d->s, d->ox, d->oy, d->x0, d->y0);
-            return false;
-        }
+        if (u1 <= u0 || v1 <= v0) return false;
         PageWord *p = &page->words[k];
         memset(p, 0, sizeof(*p));
         p->u0 = (float)u0;
@@ -441,7 +450,13 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         return false;
     }
 
-    void *scratch = malloc(SCRATCH_BYTES);
+    size_t scratch_size = scratch_required(w, h);
+    if (scratch_size < SCRATCH_BYTES) scratch_size = SCRATCH_BYTES;
+    if (!scratch_size) {
+        wipe(search, search_size);
+        return false;
+    }
+    void *scratch = malloc(scratch_size);
     if (!scratch) {
         wipe(search, search_size);
         return false;
@@ -511,7 +526,7 @@ done:
     if (!ok) memset(page, 0, sizeof(*page));
     wipe(&ctx, sizeof(ctx));
     wipe(memo_buffer, sizeof(memo_buffer));
-    wipe(scratch, SCRATCH_BYTES);
+    wipe(scratch, scratch_size);
     free(scratch);
     wipe(search, search_size);
     return ok;
