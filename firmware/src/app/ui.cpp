@@ -2314,7 +2314,7 @@ static bool page_find_words() {
                 cands[ncands++] = {-1, false, false, uint8_t(i), int16_t(y0), int16_t(y1)};
             }
     } else {
-        snprintf(page_empty_detail, sizeof(page_empty_detail), "Layout failed");
+        snprintf(page_empty_detail, sizeof(page_empty_detail), "%s", page_find_diagnostic());
     }
     if (!ncands && !page_crowded && !page_empty_detail[0]) {
         int found = 0;
