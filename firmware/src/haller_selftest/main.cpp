@@ -5,7 +5,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 
-#include "display.h"
+#include "../board/display.h"
 #include "selftest.h"
 
 extern "C" const uint8_t hw8_weights[], hw8_weights_end[];
