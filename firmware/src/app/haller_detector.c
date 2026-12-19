@@ -42,7 +42,9 @@ static void wipe(void *p, size_t n) {
 
 #define DET_W HW_DETECTOR_WIDTH
 #define DET_H HW_DETECTOR_HEIGHT
-#define SCRATCH_BYTES (56u * 1024u)
+// 224x160 detector pass: 45,312 bytes of network work + 17,067 bytes of
+// streaming resampler work for the 240x180 camera preview, plus row/alignment.
+#define SCRATCH_BYTES (64u * 1024u)
 #define HEIGHT_FACTOR 0.957
 
 static hw8_detector detector;
