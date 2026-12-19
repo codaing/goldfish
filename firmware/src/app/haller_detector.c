@@ -341,6 +341,8 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
     return true;
 }
 
+static bool page_from_layout(const hw_layout *layout, int w, int h, Page *page);
+
 // Use Haller's own column grouping and candidate reading orders without invoking
 // its full seed reader: Goldfish performs BIP39 recognition and review itself.
 static bool page_from_haller_layout(hw_ctx *ctx, const hw_det *d, int w, int h, Page *page) {
