@@ -44,6 +44,8 @@ bool page_find(const uint8_t *gray, int w, int h, Page *page);
 // Board path: the caller lends a disposable search arena (the camera still buffer after its
 // preview copy). The arena is wiped before return; the photo must remain valid during the call.
 bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page);
+// Short diagnostic for the last failed board/native page detection.
+const char *page_find_diagnostic(void);
 #ifdef __cplusplus
 }
 #endif
