@@ -343,7 +343,7 @@ static bool page_from_layout(const hw_layout *layout, const hw_settings *setting
         u1 -= left * word_h;
         v0 += top * word_h;
         v1 -= bottom * word_h;
-        if (u1 <= u0 || v1 <= v0) return false;
+        if (u1 <= u0 || v1 <= v0) { HDBG("HALLER boxes invalid quad idx=%d u=%f..%f v=%f..%f\\n", idx, u0, u1, v0, v1); return false; }
         PageWord *p = &page->words[k];
         memset(p, 0, sizeof(*p));
         p->u0 = (float)u0;
@@ -359,11 +359,20 @@ static bool page_from_layout(const hw_layout *layout, const hw_settings *setting
 
 static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *page) {
     hw_cols columns = {0};
-    if (hw_word_columns(ctx, &d->words, &columns) < 0) return false;
+    const int column_status = hw_word_columns(ctx, &d->words, &columns);
+    HDBG("HALLER boxes columns: status=%d columns=%d words=%d search_left=%u\\n",
+          column_status, columns.n, hw_word_count(&columns), (unsigned)ctx->search.left);
+    if (column_status < 0) return false;
     const int count = hw_word_count(&columns);
-    if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) return false;
+    if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) {
+        HDBG("HALLER boxes invalid count=%d\\n", count);
+        return false;
+    }
     hw_orders orders = {0};
-    if (hw_candidate_orders(ctx, &columns, &orders)) return false;
+    const int order_status = hw_candidate_orders(ctx, &columns, &orders);
+    HDBG("HALLER boxes orders: status=%d n=%d count=%d search_left=%u\\n",
+          order_status, orders.n, orders.count, (unsigned)ctx->search.left);
+    if (order_status) return false;
 
     int32_t flat[HW_BOX_CAPACITY];
     int n = 0;
@@ -390,7 +399,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     page->n = count;
     for (int k = 0; k < count; k++) {
         const int idx = order ? order[k] : k;
-        if (!box_quad_photo(ctx, d, flat[idx], q)) return false;
+        if (!box_quad_photo(ctx, d, flat[idx], q)) { HDBG("HALLER boxes quad failed idx=%d\\n", idx); return false; }
         double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
         for (int j = 0; j < 4; j++) {
             const double x = q[2 * j], y = q[2 * j + 1];
