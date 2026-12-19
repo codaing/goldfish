@@ -351,9 +351,10 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     const int copy_base = ctx->nboxes;
     hw_cols columns = {0};
     const int column_status = hw_word_columns(ctx, &d->words, &columns);
+    const bool have_columns = columns.col && columns.n > 0;
+    const int grouped_count = have_columns ? hw_word_count(&columns) : 0;
     HDBG("HALLER boxes columns: status=%d columns=%d words=%d search_left=%u\\n",
-         column_status, columns.n, column_status >= 0 ? hw_word_count(&columns) : d->words.n,
-         (unsigned)ctx->search.left);
+         column_status, columns.n, have_columns ? grouped_count : d->words.n, (unsigned)ctx->search.left);
 
     int32_t flat[HW_BOX_CAPACITY];
     uint8_t column_of[HW_BOX_CAPACITY] = {0};
@@ -361,8 +362,10 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     const int32_t *order = NULL;
     bool mapped = false;
 
-    if (column_status >= 0) {
-        const int grouped_count = hw_word_count(&columns);
+    // hw_word_columns may find usable grouped columns, then return HW_FAIL
+    // only because its optional grid/aligned alternatives exhausted scratch.
+    // Keep the valid basic grouping instead of discarding Haller's column order.
+    if (have_columns) {
         if (grouped_count > 0 && grouped_count <= PAGE_MAX_WORDS && grouped_count <= HW_BOX_CAPACITY) {
             hw_orders orders = {0};
             if (!hw_candidate_orders(ctx, &columns, &orders) && orders.order && orders.n > 0)
@@ -490,12 +493,12 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     hw_ctx ctx = {0};
     if (usable_search < 24 * 1024 ||
         hw_ctx_init(&ctx, &settings, &engine, memo_buffer, sizeof(memo_buffer),
-                    aligned_search, usable_search, scratch, SCRATCH_BYTES))
+                    aligned_search, usable_search, scratch, scratch_size))
         goto done;
     if (hw_ctx_photo(&ctx, gray, w, h)) goto done;
 
     hw_det *d = NULL;
-    if (!detect(&ctx, NULL, scratch, SCRATCH_BYTES, &d)) { HDBG("HALLER full detect failed\\n"); goto done; }
+    if (!detect(&ctx, NULL, scratch, scratch_size, &d)) { HDBG("HALLER full detect failed\\n"); goto done; }
     HDBG("HALLER full: word_boxes=%d cards=%d numbers=%d all_boxes=%d reassigned=%d search_left=%u\\n",
           d->words.n, d->cards, d->numbers.n, ctx.nboxes, d->reassigned, (unsigned)ctx.search.left);
     int region[4];
@@ -503,9 +506,9 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         HDBG("HALLER doc ROI=%d,%d-%d,%d\\n", region[0], region[1], region[2], region[3]);
         // Haller's own two-stage flow: first locate the document in the full
         // photo, then run the detector again on that region at higher scale.
-        if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, region, scratch, SCRATCH_BYTES, &d)) {
+        if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, region, scratch, scratch_size, &d)) {
             HDBG("HALLER doc detect failed; retry full\\n");
-            if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, NULL, scratch, SCRATCH_BYTES, &d))
+            if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, NULL, scratch, scratch_size, &d))
                 goto done;
         }
         HDBG("HALLER doc: word_boxes=%d cards=%d numbers=%d all_boxes=%d\\n", d->words.n, d->cards, d->numbers.n, ctx.nboxes);
