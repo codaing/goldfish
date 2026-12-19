@@ -26,10 +26,7 @@ Run from firmware/ (page_cli: handwriting/build.sh):
                       neither moves. Prints a sharpness per position; folders <light>-f<code>
       --issues --sweep-focus 0,200,400,600,800,1000
                       shoot any page at each focus code without moving it; save still,
-                      zoom and detector boxes, and report the sharpest focus
-      --issues --sweep-focus 0,200,400,600,800,1000
-                      shoot an arbitrary page at each focus code without moving it;
-                      saves still, zoom and boxes, and reports the sharpest code
+                      zoom and separate full-frame/zoom detection overlays
   uv run --with pyserial --with pillow python handwriting/capture.py --score
       scores every light setup shot so far, still and zoom
   uv run --with pyserial --with pillow python handwriting/capture.py --issues
@@ -171,9 +168,23 @@ def right_word(text, word):
 
 
 def board_read(path):
-    """The board's reader on a 480x360 picture: the words it lists, in order."""
+    """The firmware's Haller page + word pipeline, with its 86,400-byte search arena."""
     cli = os.path.join(HERE, "out", "board_cli")
-    if not os.path.exists(cli):
+    fw = os.path.abspath(os.path.join(HERE, ".."))
+    sources = [
+        os.path.join(HERE, "board_cli.cpp"), os.path.join(HERE, "build.sh"),
+        os.path.join(HERE, "native_parallel.cpp"),
+        os.path.join(fw, "src", "app", name) for name in ()
+    ]
+    sources += [os.path.join(fw, "src", "app", name) for name in (
+        "page_reader.cpp", "page_reader.h", "haller_detector.c", "haller_page.cpp",
+        "word_reader.cpp", "word_reader.h", "seed_create.cpp", "bip39_english.cpp", "seedqr.cpp"
+    )]
+    sources += glob.glob(os.path.join(fw, "lib", "haller", "native", "*.c"))
+    sources += glob.glob(os.path.join(fw, "lib", "haller", "native", "int8", "*.c"))
+    sources += [os.path.join(fw, "src", "haller", "weights.S")]
+    newest = max((os.path.getmtime(p) for p in sources if os.path.exists(p)), default=0)
+    if not os.path.exists(cli) or os.path.getmtime(cli) < newest:
         subprocess.run([os.path.join(HERE, "build.sh")], check=True)
     out = subprocess.run([cli, path, "0", "0", "0", "0"], capture_output=True, text=True, check=True).stdout
     return json.loads(out.splitlines()[0]).get("words", [])
