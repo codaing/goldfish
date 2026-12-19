@@ -2503,7 +2503,9 @@ static bool page_probe(const uint8_t *frame, int w, int h) {
 
     int seen = 0, paper = 0;
     for (; paper < 255 && (seen += hist[paper]) <= samples / 2; paper++) {}
-    const int threshold = paper > 18 ? paper - 18 : 0;
+    int delta = paper / 12;
+    if (delta < 10) delta = 10;
+    const int threshold = paper > delta ? paper - delta : 0;
     int ink = 0;
     for (int y = 0; y < h; y += step)
         for (int x = 0; x < w; x += step) ink += frame[y * w + x] < threshold;
