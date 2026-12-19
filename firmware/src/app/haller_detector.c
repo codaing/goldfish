@@ -57,8 +57,10 @@ static void haller_parallel(void *, void (*job)(void *), void *a, void *b) {
 }
 
 #ifdef HALLER_DEBUG
-static void haller_stage(void *, const char *name, int done, int total) {
-    HDBG("HALLER stage=%s %d/%d\\n", name, done, total);
+static void haller_stage(void *arg, const char *name, int done, int total) {
+    const hw_ctx *ctx = (const hw_ctx *)arg;
+    HDBG("HALLER stage=%s %d/%d search_left=%u\\n", name, done, total,
+         ctx ? (unsigned)ctx->search.left : 0);
 }
 #endif
 
@@ -156,7 +158,7 @@ static void detector_map(void *arg, int row, int channel, const float *values) {
                 if (values[x] < lo) lo = values[x];
                 if (values[x] > hi) hi = values[x];
             }
-            HDBG("HALLER height logits: min=%g max=%g nonfinite=%d first=%g\\n", lo, hi, bad, values[0]);
+            HDBG("HALLER height logits: min=%g max=%g nonfinite=%d first=%g\n", lo, hi, bad, values[0]);
         }
 #endif
         for (int x = 0; x < s->width; x++) scaled[x] = values[x] * (float)HEIGHT_FACTOR;
@@ -188,7 +190,7 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     const int mh = height / 2, mw = width / 2;
 
     const size_t need = hw8_detector_work_size(&detector, height, width, NULL);
-    if (!need) { HDBG("HALLER detect: no network work size\\n"); return false; }
+    if (!need) { HDBG("HALLER detect: no network work size\n"); return false; }
 
     hw_arena arena = hw_arena_of(work, work_size);
     const size_t rs_size = hw_resample_stream_size(pw, ph, rw, rh, 0);
@@ -196,7 +198,7 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     uint8_t *line = (uint8_t *)hw_take(&arena, (size_t)rw);
     void *detector_work = hw_take(&arena, need + 8);
     if (arena.failed || !rs_work || !line || !detector_work) {
-        HDBG("HALLER detect: scratch short size=%u need=%u resample=%u\\n", (unsigned)work_size, (unsigned)need, (unsigned)rs_size);
+        HDBG("HALLER detect: scratch short size=%u need=%u resample=%u\n", (unsigned)work_size, (unsigned)need, (unsigned)rs_size);
         return false;
     }
 
@@ -204,12 +206,12 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     memset(&rows, 0, sizeof(rows));
     if (hw_resample_stream_init(&rows.resampler, ctx->photo + (size_t)y0 * ctx->pw + x0,
                                 pw, ph, ctx->pw, rw, rh, 0, rs_work)) {
-        HDBG("HALLER detect: resampler init failed\\n");
+        HDBG("HALLER detect: resampler init failed\n");
         return false;
     }
     size_t count[256] = {0};
     for (int y = 0; y < rh; y++) {
-        if (hw_resample_stream_row(&rows.resampler, y, line)) { HDBG("HALLER detect: resampler row failed\\n"); return false; }
+        if (hw_resample_stream_row(&rows.resampler, y, line)) { HDBG("HALLER detect: resampler row failed\n"); return false; }
         for (int x = 0; x < rw; x++) count[line[x]]++;
     }
     rows.h = rh;
@@ -219,18 +221,18 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     rows.fill = median_of_counts(count, (size_t)rw * rh);
 
     hw_maps *maps = hw_maps_new(&ctx->search, ctx, mh, mw, HW_MAPS_CAPACITY(mh, mw));
-    if (!maps) { HDBG("HALLER detect: map arena exhausted used=%u size=%u\\n", (unsigned)ctx->search.left, (unsigned)ctx->search_size); return false; }
+    if (!maps) { HDBG("HALLER detect: map arena exhausted used=%u size=%u\n", (unsigned)ctx->search.left, (unsigned)ctx->search_size); return false; }
 
     MapSink sink = {maps, mw};
     RunContext run = {rows, sink};
     const int run_status = hw8_detector_run(&detector, height, width, detector_rows, detector_map,
                          &run, detector_work, need);
-    if (run_status != HW8_OK) { HDBG("HALLER detect: network run=%d\\n", run_status); return false; }
-    if (maps->overflow) { HDBG("HALLER detect: map values overflow\\n"); return false; }
+    if (run_status != HW8_OK) { HDBG("HALLER detect: network run=%d\n", run_status); return false; }
+    if (maps->overflow) { HDBG("HALLER detect: map values overflow\n"); return false; }
     hw_maps_done(&ctx->search, maps);
 
     hw_det *d = (hw_det *)hw_take(&ctx->search, sizeof(hw_det));
-    if (!d) { HDBG("HALLER detect: no room for det struct\\n"); return false; }
+    if (!d) { HDBG("HALLER detect: no room for det struct\n"); return false; }
     memset(d, 0, sizeof(*d));
     d->maps = maps;
     d->mh = mh;
@@ -247,10 +249,10 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
             d->frame_side[d->frames] = k;
             d->frame_at[d->frames++] = at[k];
         }
-    if (hw_det_decode(ctx, d)) { HDBG("HALLER detect: decode failed\\n"); return false; }
+    if (hw_det_decode(ctx, d)) { HDBG("HALLER detect: decode failed\n"); return false; }
     if (d->words.n > 0) {
         const hw_obox *b = &HW_BOX(ctx, d->words.id[0]);
-        HDBG("HALLER raw word box: id=%d ux=%g uy=%g h=%g a0=%g a1=%g c=%g k=%g\\n",
+        HDBG("HALLER raw word box: id=%d ux=%g uy=%g h=%g a0=%g a1=%g c=%g k=%g\n",
              d->words.id[0], b->ux, b->uy, b->h, b->a0, b->a1, b->c, b->k);
     }
 
@@ -406,7 +408,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     const int column_status = hw_word_columns(ctx, &d->words, &columns);
     const bool have_columns = columns.col && columns.n > 0;
     const int grouped_count = have_columns ? hw_word_count(&columns) : 0;
-    HDBG("HALLER boxes columns: status=%d columns=%d words=%d search_left=%u\\n",
+    HDBG("HALLER boxes columns: status=%d columns=%d words=%d search_left=%u\n",
          column_status, columns.n, have_columns ? grouped_count : d->words.n, (unsigned)ctx->search.left);
 
     int32_t flat[HW_BOX_CAPACITY];
@@ -493,14 +495,14 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
         p->u_text = p->u0;
         p->column = mapped ? column_of[idx] : 0;
     }
-    HDBG("HALLER page boxes mapped=%d words=%d\\n", mapped, count);
+    HDBG("HALLER page boxes mapped=%d words=%d\n", mapped, count);
     return true;
 }
 
 bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page) {
     if (page) memset(page, 0, sizeof(*page));
     if (!gray || !page || w < 8 || h < 8 || !search || search_size < 32 * 1024) return false;
-    HDBG("HALLER page input=%dx%d search=%u\\n", w, h, (unsigned)search_size);
+    HDBG("HALLER page input=%dx%d search=%u\n", w, h, (unsigned)search_size);
     if (!open_detector()) {
         wipe(search, search_size);
         return false;
@@ -554,34 +556,34 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
                     aligned_search, usable_search, scratch, scratch_size))
         goto done;
 #ifdef HALLER_DEBUG
-    hw_ctx_callbacks(&ctx, NULL, haller_stage, NULL);
+    hw_ctx_callbacks(&ctx, NULL, haller_stage, &ctx);
 #endif
     if (hw_ctx_photo(&ctx, gray, w, h)) goto done;
 
     hw_det *d = NULL;
-    if (!detect(&ctx, NULL, scratch, scratch_size, &d)) { HDBG("HALLER full detect failed\\n"); goto done; }
-    HDBG("HALLER full: word_boxes=%d cards=%d numbers=%d all_boxes=%d reassigned=%d search_left=%u\\n",
+    if (!detect(&ctx, NULL, scratch, scratch_size, &d)) { HDBG("HALLER full detect failed\n"); goto done; }
+    HDBG("HALLER full: word_boxes=%d cards=%d numbers=%d all_boxes=%d reassigned=%d search_left=%u\n",
           d->words.n, d->cards, d->numbers.n, ctx.nboxes, d->reassigned, (unsigned)ctx.search.left);
     int region[4];
     if (document_region(&ctx, d, region)) {
-        HDBG("HALLER doc ROI=%d,%d-%d,%d\\n", region[0], region[1], region[2], region[3]);
+        HDBG("HALLER doc ROI=%d,%d-%d,%d\n", region[0], region[1], region[2], region[3]);
         // Haller's own two-stage flow: first locate the document in the full
         // photo, then run the detector again on that region at higher scale.
         if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, region, scratch, scratch_size, &d)) {
-            HDBG("HALLER doc detect failed; retry full\\n");
+            HDBG("HALLER doc detect failed; retry full\n");
             if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, NULL, scratch, scratch_size, &d))
                 goto done;
         }
-        HDBG("HALLER doc: word_boxes=%d cards=%d numbers=%d all_boxes=%d\\n", d->words.n, d->cards, d->numbers.n, ctx.nboxes);
+        HDBG("HALLER doc: word_boxes=%d cards=%d numbers=%d all_boxes=%d\n", d->words.n, d->cards, d->numbers.n, ctx.nboxes);
     } else {
-        HDBG("HALLER no doc ROI\\n");
+        HDBG("HALLER no doc ROI\n");
     }
     ctx.det = d;
 
     hw_layout layout = {0};
     hw_not_found not_found = {0};
     const int layout_status = hw_find_words(&ctx, 0, 0, &layout, &not_found);
-    HDBG("HALLER full layout status=%d words=%d variants=%d orders=%d complete=%d search_left=%u\\n",
+    HDBG("HALLER full layout status=%d words=%d variants=%d orders=%d complete=%d search_left=%u\n",
          layout_status, layout.count, layout.variants, layout.orders.n, layout.complete, (unsigned)ctx.search.left);
     if (layout_status > 0)
         ok = page_from_layout(&layout, w, h, page);
@@ -604,7 +606,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     // from the full-frame detections and maps all boxes back to the full photo.
 
 done:
-    HDBG("HALLER page result=%d words=%d\\n", ok, ok ? page->n : 0);
+    HDBG("HALLER page result=%d words=%d\n", ok, ok ? page->n : 0);
     if (!ok) memset(page, 0, sizeof(*page));
     wipe(&ctx, sizeof(ctx));
     wipe(memo_buffer, sizeof(memo_buffer));
