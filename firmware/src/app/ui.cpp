@@ -727,6 +727,8 @@ static void handle_confirm_payload(QrPayload &p);
 static bool page_probe(const uint8_t *frame, int w, int h);
 static const char *const SEED_MISSED = "No words found yet";
 static const char *const SEED_CROWDED = "More light, fill the view";   // PAGE_CROWDED
+// Kept separate from LVGL: the crowded-page tip survives page_flow_wipe().
+static char seed_crowded_detail[48];
 static const char *seed_miss = SEED_MISSED;   // why the last look found no words
 
 static bool cam_err;   // the scan screen is showing platform_camera_error()
@@ -2284,9 +2286,22 @@ static bool page_find_words() {
         // Rows the page reader only guessed (a gap in a column) count only if
         // words are missing: a complete page gets no extra "?" rows.
         // Unsure pieces (often strays) are read but not counted.
-        int found = 0;
-        for (int i = 0; i < page.n; i++) found += !page.words[i].guessed && !page.words[i].unsure;
-        if (found > PAGE_CROWDED) { page_crowded = true; return false; }
+        int found = 0, guessed = 0, unsure = 0;
+        for (int i = 0; i < page.n; i++) {
+            found += !page.words[i].guessed && !page.words[i].unsure;
+            guessed += page.words[i].guessed;
+            unsure += page.words[i].unsure;
+        }
+        if (found > PAGE_CROWDED) {
+            // Report the exact production detector result on the retake tip.
+            // This distinguishes a genuinely crowded layout from a native/board
+            // image-path mismatch without changing the acceptance threshold.
+            snprintf(seed_crowded_detail, sizeof(seed_crowded_detail),
+                     "Too many: %d/%d (%s)", found, page.n,
+                     page_averaged ? "averaged" : "single frame");
+            page_crowded = true;
+            return false;
+        }
         // nothing typed yet: 12 or 24 words, from how many are on the page
         // (strays and a few unfound words either way)
         if (!word_n) new_words = found > 16 ? 24 : 12;
@@ -2555,9 +2570,9 @@ static void page_tick(lv_timer_t *t) {
             page_flow_wipe();
             page_retake = true;
             ui_goto(UI_SCAN_SEED);
-            seed_miss = SEED_CROWDED;
+            seed_miss = seed_crowded_detail[0] ? seed_crowded_detail : SEED_CROWDED;
             hold_missed = true;
-            shutter_show(SEED_CROWDED);
+            shutter_show(seed_miss);
         } else { platform_camera_stop(); ui_goto(UI_PAGE_FOUND); }   // nothing found: the photo, to see why
         return;
     }
