@@ -436,10 +436,21 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
         if (len > 0) dx_sum += dx / len, dy_sum += dy / len;
     }
     const double angle = atan2(dy_sum, dx_sum), c = cos(angle), s = sin(angle);
-    double cu[HW_BOX_CAPACITY], cv[HW_BOX_CAPACITY];
-    double col_u[HW_BOX_CAPACITY] = {0};
-    int col_n[HW_BOX_CAPACITY] = {0};
-    int col_order[HW_BOX_CAPACITY], sorted[HW_BOX_CAPACITY], sorted_col[HW_BOX_CAPACITY];
+    hw_arena work = hw_scratch(ctx);
+    double *cu = (double *)hw_take(&work, HW_BOX_CAPACITY * sizeof(double));
+    double *cv = (double *)hw_take(&work, HW_BOX_CAPACITY * sizeof(double));
+    double *col_u = (double *)hw_take(&work, HW_BOX_CAPACITY * sizeof(double));
+    int *col_n = (int *)hw_take(&work, HW_BOX_CAPACITY * sizeof(int));
+    int *col_order = (int *)hw_take(&work, HW_BOX_CAPACITY * sizeof(int));
+    int *sorted = (int *)hw_take(&work, HW_BOX_CAPACITY * sizeof(int));
+    int *sorted_col = (int *)hw_take(&work, HW_BOX_CAPACITY * sizeof(int));
+    int *members = (int *)hw_take(&work, HW_BOX_CAPACITY * sizeof(int));
+    int *ids = (int *)hw_take(&work, HW_BOX_CAPACITY * sizeof(int));
+    double *gaps = (double *)hw_take(&work, HW_BOX_CAPACITY * sizeof(double));
+    double *ordered_gaps = (double *)hw_take(&work, HW_BOX_CAPACITY * sizeof(double));
+    if (work.failed) return false;
+    memset(col_u, 0, HW_BOX_CAPACITY * sizeof(double));
+    memset(col_n, 0, HW_BOX_CAPACITY * sizeof(int));
     for (int i = 0; i < count; i++) {
         if (!box_quad_photo(ctx, d, flat[i], q)) return false;
         double x = 0, y = 0;
@@ -464,7 +475,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     int nsorted = 0;
     for (int ci = 0; ci < ncols; ci++) {
         const int col = col_order[ci];
-        int members[HW_BOX_CAPACITY], nm = 0;
+        int nm = 0;
         for (int i = 0; i < count; i++)
             if (!mapped || column_of[i] == col) members[nm++] = i;
         for (int i = 1; i < nm; i++)
@@ -514,11 +525,10 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
         int insert_at = -1;
         PageWord guess = {0};
         for (int col = 0; col < ncols; col++) {
-            int ids[HW_BOX_CAPACITY], n = 0;
+            int n = 0;
             for (int i = 0; i < page->n; i++)
                 if (page->words[i].column == col) ids[n++] = i;
             if (n < 4) continue;
-            double gaps[HW_BOX_CAPACITY], ordered_gaps[HW_BOX_CAPACITY];
             for (int i = 1; i < n; i++) {
                 gaps[i - 1] = (page->words[ids[i]].v0 + page->words[ids[i]].v1 -
                                page->words[ids[i - 1]].v0 - page->words[ids[i - 1]].v1) * 0.5;
