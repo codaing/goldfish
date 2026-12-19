@@ -341,6 +341,48 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
     return true;
 }
 
+// Use Haller's own column grouping and candidate reading orders without invoking
+// its full seed reader: Goldfish performs BIP39 recognition and review itself.
+static bool page_from_haller_layout(hw_ctx *ctx, const hw_det *d, int w, int h, Page *page) {
+    hw_cols columns = {0};
+    const int grouped = hw_word_columns(ctx, &d->words, &columns);
+    HDBG("HALLER columns status=%d columns=%d words=%d search_left=%u\n",
+         grouped, columns.n, grouped > 0 ? hw_word_count(&columns) : d->words.n,
+         (unsigned)ctx->search.left);
+    if (grouped <= 0 || !columns.col || columns.n <= 0) return false;
+
+    const int count = hw_word_count(&columns);
+    if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) return false;
+
+    hw_layout layout = {0};
+    layout.count = count;
+    if (hw_candidate_orders(ctx, &columns, &layout.orders) ||
+        layout.orders.n <= 0 || layout.orders.count != count)
+        return false;
+
+    layout.quads = (double *)hw_take(&ctx->search, (size_t)count * 8 * sizeof(double));
+    layout.doubtful = (uint8_t *)hw_take(&ctx->search, (size_t)count);
+    if (!layout.quads || !layout.doubtful) return false;
+    memset(layout.doubtful, 0, (size_t)count);
+
+    int at = 0;
+    for (int c = 0; c < columns.n; c++) {
+        for (int j = 0; j < columns.col[c].n; j++) {
+            const int id = columns.col[c].id[j];
+            if (id < 0 || id >= ctx->nboxes || at >= count) return false;
+            double *q = layout.quads + (size_t)at++ * 8;
+            hw_box_quad(&HW_BOX(ctx, id), BOX_MARGINS, q);
+            for (int k = 0; k < 4; k++)
+                hw_to_photo(d, q[2 * k], q[2 * k + 1], &q[2 * k], &q[2 * k + 1]);
+        }
+    }
+    if (at != count) return false;
+
+    HDBG("HALLER candidate orders=%d words=%d; selecting Haller's primary order\n",
+         layout.orders.n, count);
+    return page_from_layout(&layout, w, h, page);
+}
+
 static bool page_from_layout(const hw_layout *layout, int w, int h, Page *page) {
     if (!layout || layout->count <= 0 || layout->count > PAGE_MAX_WORDS || !layout->quads ||
         !layout->orders.order || layout->orders.n <= 0 || layout->orders.count != layout->count)
@@ -474,27 +516,21 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     }
     ctx.det = d;
 
-    hw_layout layout = {0};
-    hw_not_found not_found = {0};
-    const int layout_status = hw_find_words(&ctx, 0, 0, &layout, &not_found);
-    HDBG("HALLER full layout status=%d words=%d variants=%d orders=%d complete=%d search_left=%u failed=%d\n",
-         layout_status, layout.count, layout.variants, layout.orders.n, layout.complete, (unsigned)ctx.search.left,
-         ctx.search.failed);
-    if (layout_status > 0)
-        ok = page_from_layout(&layout, w, h, page);
-
+    // Haller's layout primitives group its detections into valid seed columns
+    // and produce plausible reading orders. Do not call hw_find_words: that
+    // top-level function also runs Haller's separate seed reader, while
+    // Goldfish deliberately uses Haller-2 Lite + its own BIP39 review.
+    ok = page_from_haller_layout(&ctx, d, w, h, page);
     if (!ok) {
-        // A detector box is not yet a word or a reading order. If Haller's
-        // layout engine cannot establish the page, reject it instead of
-        // inventing rows/columns from raw boxes (which turns repeated marks
-        // into apparent seed words).
+        // Raw detector boxes are not words until Haller validates their count
+        // and grouping. Reject marks and incomplete layouts.
         HDBG("HALLER layout rejected page; no raw-box fallback\\n");
         goto done;
     }
 
-    // Haller's own layout is the sole source of word segmentation and reading
-    // order. The whole camera frame is the detection domain; document-region
-    // refinement above is derived from full-frame detections.
+    // Haller's grouping and primary candidate order are the sole source of
+    // word segmentation and reading order. Document refinement above is
+    // derived from detections on the complete camera image.
 
 done:
     HDBG("HALLER page result=%d words=%d\n", ok, ok ? page->n : 0);
