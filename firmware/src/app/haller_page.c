@@ -57,7 +57,7 @@ static int round_half_even(double x) {
 }
 
 static int median_gray(const uint8_t *p, int w, int h, int stride) {
-    uint32_t hist[256] = {};
+    uint32_t hist[256] = {0};
     const size_t n = (size_t)w * h;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) hist[p[(size_t)y * stride + x]]++;
@@ -75,18 +75,18 @@ struct InputRows {
     int dst_w, resized_w, resized_h, ox, oy, fill;
 };
 
-static void sample_axis(int out, int src, int dst, int &lo, int &hi, uint32_t &frac) {
+static void sample_axis(int out, int src, int dst, int *lo, int *hi, uint32_t *frac) {
     int64_t q = (((int64_t)(2 * out + 1) * src) << 15) / dst - 32768;
     if (q <= 0) {
-        lo = hi = 0;
-        frac = 0;
+        *lo = *hi = 0;
+        *frac = 0;
     } else if (q >= (int64_t)(src - 1) * 65536) {
-        lo = hi = src - 1;
-        frac = 0;
+        *lo = *hi = src - 1;
+        *frac = 0;
     } else {
-        lo = (int)(q >> 16);
-        hi = lo + 1;
-        frac = (uint32_t)(q & 0xffff);
+        *lo = (int)(q >> 16);
+        *hi = *lo + 1;
+        *frac = (uint32_t)(q & 0xffff);
     }
 }
 
@@ -107,13 +107,13 @@ static int detector_rows(void *arg, int pass, int y, int n, uint8_t *dst) {
 
         int y0, y1;
         uint32_t fy;
-        sample_axis(yy, r->src_h, r->resized_h, y0, y1, fy);
+        sample_axis(yy, r->src_h, r->resized_h, &y0, &y1, &fy);
         const uint8_t *a = r->photo + (size_t)(r->y0 + y0) * r->stride + r->x0;
         const uint8_t *b = r->photo + (size_t)(r->y0 + y1) * r->stride + r->x0;
         for (int x = 0; x < r->resized_w; x++) {
             int x0, x1;
             uint32_t fx;
-            sample_axis(x, r->src_w, r->resized_w, x0, x1, fx);
+            sample_axis(x, r->src_w, r->resized_w, &x0, &x1, &fx);
             const uint64_t top = (uint64_t)a[x0] * (65536 - fx) + (uint64_t)a[x1] * fx;
             const uint64_t bot = (uint64_t)b[x0] * (65536 - fx) + (uint64_t)b[x1] * fx;
             const uint64_t value = (top * (65536 - fy) + bot * fy + (1ull << 31)) >> 32;

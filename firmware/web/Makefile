@@ -17,7 +17,7 @@ WALLY   := $(DEPS)/libwally-core
 HALLER  := $(FW)/lib/haller/native
 HALLER_DEFS := -DHW_LEAN_SEARCH -DHW_BOX_CAPACITY=80 -DHW_MAPS_VALUES=4096 -DHW_LINK_Q=8 -DHW_LINE_MEMOS=1 -DHW_DETECTOR_WIDTH=224 -DHW_DETECTOR_HEIGHT=160 -DHW8_GROUP=2
 HALLER_INCS := -I$(HALLER) -I$(HALLER)/int8
-HALLER_CFLAGS := $(CFLAGS) $(HALLER_DEFS) $(HALLER_INCS) -O2 -ffp-contract=off
+HALLER_CFLAGS = $(CFLAGS) $(HALLER_DEFS) $(HALLER_INCS) -O2 -ffp-contract=off
 OUT     := $(FW)/.pio/build/web
 OBJ     := $(OUT)/obj
 
@@ -87,7 +87,7 @@ $(OBJ)/lib/haller/native/%.c.o: $(HALLER)/%.c
 	$(CC) $(HALLER_CFLAGS) -c $< -o $@
 $(OBJ)/src/haller/weights.S.o: $(WEIGHTS_SRC) $(WEIGHTS_BIN)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DHW8_WEIGHTS_FILE=\\\"$(WEIGHTS_BIN)\\\" -c $< -o $@
+\t$(CC) $(CFLAGS) -DHW8_WEIGHTS_FILE=\"$(WEIGHTS_BIN)\" -c $< -o $@
 $(WEIGHTS_BIN):
 	cd $(FW) && if command -v uv >/dev/null 2>&1; then uv run --quiet --with numpy python haller/weights.py --out .pio/haller; else python3 haller/weights.py --out .pio/haller; fi
 $(OBJ)/%.c.o: $(FW)/%.c
