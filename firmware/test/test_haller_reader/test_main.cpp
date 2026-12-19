@@ -25,7 +25,7 @@ static void test_haller_reader_uses_embedded_weights_and_existing_buffers(void) 
     const int opened = hw8_open(hw8_weights, (size_t)(hw8_weights_end - hw8_weights), nullptr, &reader);
     const size_t work = opened == HW8_OK ? hw8_reader_work_size(&reader, WR_W) : 0;
     TEST_ASSERT_EQUAL(HW8_OK, opened);
-    TEST_ASSERT_EQUAL(37, reader.classes);
+    TEST_ASSERT_EQUAL(38, reader.classes);
     TEST_ASSERT_EQUAL(WR_T, hw8_reader_frames(WR_W));
     TEST_ASSERT_TRUE(word_reader_haller_available());
 

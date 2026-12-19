@@ -48,7 +48,7 @@ static bool haller_open_reader() {
     if (!haller_reader_checked) {
         haller_reader_checked = true;
         haller_reader_opened = hw8_open(hw8_weights, (size_t)(hw8_weights_end - hw8_weights), nullptr,
-                                         &haller_reader) == HW8_OK && haller_reader.classes == 37 &&
+                                         &haller_reader) == HW8_OK && haller_reader.classes == 38 &&
                                   hw8_reader_frames(WR_W) == WR_T;
         if (haller_reader_opened) hw8_set_parallel(haller_parallel, nullptr);
     }
@@ -541,7 +541,7 @@ static void haller_ink_strip(const uint8_t *gray, uint8_t *ink) {
 }
 
 static_assert(((sizeof(Decoder) + 3) & ~(size_t)3) + WR_H * WR_W +
-                  sizeof(float) * 37 * WR_T <= sizeof(int16_t) * BUF_A,
+                  sizeof(float) * 38 * WR_T <= sizeof(int16_t) * BUF_A,
               "Haller input and logits must fit beside the CTC decoder in the existing lent buffer");
 
 static bool haller_word_read(const uint8_t *strip, bool (*allowed)(int), WordResult *out) {
@@ -562,22 +562,28 @@ static bool haller_word_read(const uint8_t *strip, bool (*allowed)(int), WordRes
         return false;
     }
 
-    // hw8 returns class-major raw logits (37 classes x 48 frames). Convert to
+    // hw8 returns class-major raw logits (38 classes x 48 frames (blank, letters, digits, space)). Convert to
     // the time-major log-softmax 39-class layout of Goldfish's BIP39 CTC
     // decoder. Haller has no '.' or ')' classes, so those remain impossible.
     float *logp = (float *)buf_b;
     for (int t = 0; t < WR_T; t++) {
         float mx = logits[t];
-        for (int c = 1; c < 37; c++) if (logits[c * WR_T + t] > mx) mx = logits[c * WR_T + t];
+        for (int c = 1; c < 38; c++) if (logits[c * WR_T + t] > mx) mx = logits[c * WR_T + t];
         if (!isfinite(mx)) {
             secure_zero(ink, WR_H * WR_W);
-            secure_zero(logits, sizeof(float) * 37 * WR_T);
+            secure_zero(logits, sizeof(float) * 38 * WR_T);
             return false;
         }
         float sum = 0;
-        for (int c = 0; c < 37; c++) sum += expf(logits[c * WR_T + t] - mx);
+        for (int c = 0; c < 38; c++) sum += expf(logits[c * WR_T + t] - mx);
         const float lse = mx + logf(sum);
-        for (int c = 0; c < 37; c++) logp[t * WR_C + c] = logits[c * WR_T + t] - lse;
+        const float blank = logits[t] - lse;
+        const float space = logits[37 * WR_T + t] - lse;
+        const float blank_max = blank > space ? blank : space;
+        logp[t * WR_C] = blank_max + logf(expf(blank - blank_max) + expf(space - blank_max));
+        for (int c = 1; c < 37; c++) logp[t * WR_C + c] = logits[c * WR_T + t] - lse;
+        // Goldfish's decoder has no separate space class; merge Haller's
+        // multitask space probability into CTC blank as Haller does for words.
         logp[t * WR_C + 37] = NO_SCORE;
         logp[t * WR_C + 38] = NO_SCORE;
     }
