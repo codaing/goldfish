@@ -4,6 +4,7 @@ The regular simulator remains the small/legacy fallback used by the browser.
 This target exercises the same Haller page path as the RP2350 boards, including
 the 2x camera-band capture and restartable grayscale JPEG.
 """
+import shutil
 import subprocess
 
 import pytest
@@ -12,15 +13,21 @@ from PIL import Image, ImageDraw
 import device
 from device import Device, FIRMWARE
 
-HALLER_BINARY = FIRMWARE / ".pio/build/sim_haller/program"
+HALLER_BUILD_BINARY = FIRMWARE / ".pio/build/sim_haller/program"
+HALLER_BINARY = FIRMWARE / ".pio/haller-sim/program"
 SAMPLES = FIRMWARE / "sim" / "samples"
 
 
 @pytest.fixture(scope="module", autouse=True)
 def haller_simulator():
     subprocess.run(["pio", "run", "-e", "sim_haller", "-s"], cwd=FIRMWARE, check=True)
-    assert HALLER_BINARY.exists()
-    assert device.BINARY.exists(), "building sim_haller must not remove the regular sim binary"
+    assert HALLER_BUILD_BINARY.exists()
+    # PlatformIO may clean the other env's build output; keep the Haller
+    # executable outside .pio/build, then restore the regular simulator.
+    HALLER_BINARY.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(HALLER_BUILD_BINARY, HALLER_BINARY)
+    subprocess.run(["pio", "run", "-e", "sim", "-s"], cwd=FIRMWARE, check=True)
+    assert HALLER_BINARY.exists() and device.BINARY.exists()
 
 
 @pytest.fixture
