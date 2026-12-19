@@ -305,7 +305,7 @@ def issues(ser, args, key):
                      "preview_slots": len(preview_words), "preview_read": preview_counts["read"],
                      "zoom_slots": len(zoom_words), "zoom_read": zoom_counts["read"],
                      "exp": shot.get("exp"), "gain": shot.get("gain"), "moved": round(moved(shot), 1),
-                     "focus": code, "sharpness": round(score, 1)}
+                     "focus": code if code is not None else shot.get("focus"), "sharpness": round(score, 1)}
             if seed:
                 entry["seed"] = seed
             with open(log, "a") as f:
