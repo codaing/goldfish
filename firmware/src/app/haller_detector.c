@@ -189,9 +189,9 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
         }
     if (hw_det_decode(ctx, d)) return false;
 
-    // Goldfish does not read Haller's number/fingerprint/code lines. The geometry
-    // layout path still uses the same Haller detection object and word boxes.
-    d->reassigned = 1;
+    // Number boxes help Haller order the words; no fingerprint/code channels
+    // are assigned, so this is the ordinary (not reassigned) detector layout.
+    d->reassigned = ctx->e->channels[HW_CH_FINGERPRINT] >= 0;
     ctx->det = d;
     *out = d;
     return true;
@@ -416,7 +416,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     engine.classes = 38;
     engine.words = 2048;
     engine.channels[HW_CH_WORD] = 0;
-    engine.channels[HW_CH_NUMBER] = -1;
+    engine.channels[HW_CH_NUMBER] = 1;
     engine.channels[HW_CH_CARD] = 2;
     engine.channels[HW_CH_HEIGHT] = 7;
     engine.channels[HW_CH_CARD_KERNEL] = 8;
