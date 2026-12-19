@@ -232,45 +232,60 @@ def issues(ser, args, key):
     d = os.path.join(args.out, "issues", day)
     os.makedirs(d, exist_ok=True)
     log = os.path.join(d, "issues.jsonl")
+    codes = [int(c) for c in args.sweep_focus.split(",")] if args.sweep_focus else [None]
     ser.write(b"id issues: tap or Enter\n")
     print(f"saving to {d}")
     while True:
-        print("card id (optional) and a note, Enter to shoot, q to quit: ", end="", flush=True)
+        suffix = f" (focus sweep: {', '.join(map(str, codes))})" if codes[0] is not None else ""
+        print("card id (optional) and a note, Enter to shoot, q to quit" + suffix + ": ", end="", flush=True)
         r, _, _ = select.select([sys.stdin, ser], [], [])
         line = ""
         if sys.stdin in r:
             line = sys.stdin.readline().strip()
             if line.lower() == "q":
                 break
-            drain(ser)
-            ser.write(b"c\n")
         else:
             print()   # tapped on the board
-        shot = read_shot(ser)
-        if "still" not in shot:
-            print(f"  no picture: {shot['error']}, try again")
-            continue
         first = line.split(" ", 1)[0].upper() if line else ""
         card = first if first in key else None
         note = line.split(" ", 1)[1] if card and " " in line else ("" if card else line)
-        name = datetime.now().strftime("%H%M%S") + (f"_{card}" if card else "")
-        while os.path.exists(os.path.join(d, f"{name}_zoom.png")):
-            name += "b"
-        for kind in ("still", "zoom"):
-            shot[kind].save(os.path.join(d, f"{name}_{kind}.png"))
-        words = board_read(os.path.join(d, f"{name}_zoom.png"))
         seed = key[card]["seed"] if card else None
-        counts = draw_issue(shot["zoom"], words, seed, os.path.join(d, f"{name}_boxes.png"))
-        entry = {"file": f"{name}_zoom.png", "card": card, "note": note, "slots": len(words), **counts,
-                 "exp": shot.get("exp"), "gain": shot.get("gain"), "moved": round(moved(shot), 1)}
-        if seed:
-            entry["seed"] = seed
-        with open(log, "a") as f:
-            f.write(json.dumps(entry) + "\n")
-        print(f"  {name}: {len(words)} slots, {counts['read']} read" +
-              (f", {counts['in slot']} in slot, {counts['wrong slot']} wrong slot, {counts['wrong']} wrong" if seed else "") +
-              (", MOVED" if moved(shot) > 15 else ""))
-    ser.write(b"id done\n")
+        scores = []
+        for code in codes:
+            if code is not None:
+                ser.write(f"f {code}\\n".encode())
+                time.sleep(0.8)   # let the lens settle before measuring this focus
+            drain(ser)
+            ser.write(b"c\\n")
+            shot = read_shot(ser)
+            if "still" not in shot:
+                print(f"  focus {code if code is not None else 'default'}: no picture ({shot['error']})")
+                continue
+            name = datetime.now().strftime("%H%M%S") + (f"_{card}" if card else "")
+            if code is not None:
+                name += f"_f{code:04d}"
+            while os.path.exists(os.path.join(d, f"{name}_zoom.png")):
+                name += "b"
+            for kind in ("still", "zoom"):
+                shot[kind].save(os.path.join(d, f"{name}_{kind}.png"))
+            words = board_read(os.path.join(d, f"{name}_zoom.png"))
+            counts = draw_issue(shot["zoom"], words, seed, os.path.join(d, f"{name}_boxes.png"))
+            score = sharpness(shot["zoom"])
+            entry = {"file": f"{name}_zoom.png", "card": card, "note": note, "slots": len(words), **counts,
+                     "exp": shot.get("exp"), "gain": shot.get("gain"), "moved": round(moved(shot), 1),
+                     "focus": code, "sharpness": round(score, 1)}
+            if seed:
+                entry["seed"] = seed
+            with open(log, "a") as f:
+                f.write(json.dumps(entry) + "\\n")
+            scores.append((code, score))
+            print(f"  {name}: {len(words)} boxes, {counts['read']} read, sharpness {score:.1f}" +
+                  (", MOVED" if moved(shot) > 15 else ""))
+        if scores and codes[0] is not None:
+            best = max(scores, key=lambda row: row[1])
+            print(f"  sharpest focus: {best[0]} (production default: 400)", flush=True)
+            ser.write(b"f 400\\n")
+    ser.write(b"id done\\n")
 
 
 def main():
