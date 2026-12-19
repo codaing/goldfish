@@ -44,8 +44,8 @@ jobs:
       - run: uv venv ~/pio && uv pip install -p ~/pio --require-hashes -r "$GITHUB_WORKSPACE/.github/requirements/platformio.txt" && echo ~/pio/bin >> "$GITHUB_PATH"
       # The simulator links against X11, even when it runs headless.
       - run: sudo apt-get update && sudo apt-get install -y libx11-dev
-      - name: Haller page detection (printed seed image) and reader tests
-        run: pio test -e test_page_reader
+      - name: Haller full-frame page detection tests
+        run: pio test -e test_haller_page
       - name: Unit tests
         run: pio test -e test
       - name: Build native Haller camera diagnostics
