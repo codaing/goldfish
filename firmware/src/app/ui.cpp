@@ -79,7 +79,12 @@ static void show(lv_obj_t *scr) {
         lv_timer_pause(wipe_timer);
     }
     lv_obj_add_event_cb(scr, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, nullptr);
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+    // Avoid a full-screen fade layer on the larger panel's constrained LVGL pool.
+    lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_NONE, 0, 0, true);
+#else
     lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_FADE_IN, 120, 0, true);
+#endif
 }
 
 // Before a step that holds the screen (deriving a key from a seed): "Loading…"
@@ -455,6 +460,14 @@ static void build_home() {
 // ---------------------------------------------------------------- scanning
 #define PREV_W 240
 #define PREV_H 180
+// Keep the camera's 4:3 source buffer small; scale its view to the larger panel.
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+#define PREV_VIEW_W 320
+#define PREV_VIEW_H 240
+#else
+#define PREV_VIEW_W PREV_W
+#define PREV_VIEW_H PREV_H
+#endif
 // Also lent to the word reader while words are read (nothing shows it then;
 // preview_image() takes it back): the board's heap can't hold all of the
 // reader's buffers.
@@ -776,7 +789,7 @@ static int steady_step() {
 static bool page_watch(const uint8_t *frame, int w, int h) {
     uint32_t now = lv_tick_get();
     int diff = steady_step();
-    if (diff < 0) { steady_since = now; return false; }
+    if (diff < 0) { steady_since = now; page_armed = true; return false; }
     if (diff > STEADY_DIFF) page_armed = true;
     if (diff > STEADY_DIFF && !qrscan_finders()) view_moved = true;
     if (diff > STEADY_DIFF || qrscan_finders()) { steady_since = now; hold_missed = false; return false; }
@@ -893,7 +906,9 @@ static void preview_image(lv_obj_t *scr) {
     preview_dsc.data = preview_buf;
     preview_img = lv_image_create(scr);
     lv_image_set_src(preview_img, &preview_dsc);
-    lv_obj_set_pos(preview_img, 0, BAR);
+    lv_obj_set_size(preview_img, PREV_VIEW_W, PREV_VIEW_H);
+    lv_image_set_inner_align(preview_img, LV_IMAGE_ALIGN_STRETCH);
+    lv_obj_set_pos(preview_img, (W - PREV_VIEW_W) / 2, BAR);
 }
 
 void ui_scan_zoom() {
@@ -2214,14 +2229,16 @@ static lv_obj_t *word_box(lv_obj_t *scr, int i) {
         x0 = fminf(x0, xy[2 * k]); x1 = fmaxf(x1, xy[2 * k]);
         y0 = fminf(y0, xy[2 * k + 1]); y1 = fmaxf(y1, xy[2 * k + 1]);
     }
-    int bx = int(x0 * PREV_W / page_w) - 1, by = int(y0 * PREV_H / page_h) - 1;
+    int bx = (W - PREV_VIEW_W) / 2 + int(x0 * PREV_VIEW_W / page_w) - 1;
+    int by = int(y0 * PREV_VIEW_H / page_h) - 1;
     lv_obj_t *o = lv_obj_create(scr);
     lv_obj_remove_style_all(o);
     lv_obj_add_style(o, &box_style, 0);
     if (page.words[cands[i].piece].guessed) lv_obj_add_style(o, &gap_style, 0);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(o, bx, BAR + by);
-    lv_obj_set_size(o, int(x1 * PREV_W / page_w) + 2 - bx, int(y1 * PREV_H / page_h) + 2 - by);
+    lv_obj_set_size(o, (W - PREV_VIEW_W) / 2 + int(x1 * PREV_VIEW_W / page_w) + 2 - bx,
+                   int(y1 * PREV_VIEW_H / page_h) + 2 - by);
     return o;
 }
 
@@ -2246,8 +2263,8 @@ bool ui_page_read() {
     lv_obj_t *taken = lv_obj_create(lv_obj_get_screen(preview_img));   // Scan seed, even mid fade-in
     lv_obj_remove_style_all(taken);
     lv_obj_remove_flag(taken, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_pos(taken, 0, BAR);
-    lv_obj_set_size(taken, PREV_W, PREV_H);
+    lv_obj_set_pos(taken, (W - PREV_VIEW_W) / 2, BAR);
+    lv_obj_set_size(taken, PREV_VIEW_W, PREV_VIEW_H);
     lv_obj_set_style_bg_color(taken, BG, 0);
     lv_obj_set_style_bg_opa(taken, LV_OPA_40, 0);
     lv_obj_set_style_border_color(taken, ACCENT, 0);
@@ -2263,7 +2280,7 @@ bool ui_page_read() {
 
 // The words on the page, as candidates to read. False if there are none.
 static bool page_find_words() {
-    if (page_find(page_still, page_w, page_h, &page)) {
+    if (page_find_with_workspace(preview_buf, PREV_W, PREV_H, page_still, page_room, &page)) {
         // Rows the page reader only guessed (a gap in a column) count only if
         // words are missing: a complete page gets no extra "?" rows.
         // Unsure pieces (often strays) are read but not counted.
@@ -2472,19 +2489,27 @@ static void page_fail(const char *msg, const char *sub) {
     scan_status(msg, sub, AMBER);
 }
 
-// Does the camera's frame look like written words? Only how many are found
-// counts; the page itself is found again from the still.
+// A cheap preview prefilter only: the still is passed through Haller's full-frame
+// detector and layout engine after capture. Do not run rectangle detection on the preview.
 static bool page_probe(const uint8_t *frame, int w, int h) {
-    // The QR scanner's buffers make room for the page finder's (the heap holds
-    // one or the other); the next frame sets the scanner up again.
     qrscan_free();
     qr_w = qr_h = 0;
-    bool ok = page_find(frame, w, h, &page);
-    int found = 0;
-    for (int i = 0; ok && i < page.n; i++) found += !page.words[i].guessed && !page.words[i].unsure;
-    secure_zero(&page, sizeof(page));
-    seed_miss = found > PAGE_CROWDED ? SEED_CROWDED : SEED_MISSED;
-    return found >= PAGE_MIN_WORDS && found <= PAGE_CROWDED;
+    seed_miss = SEED_MISSED;
+    if (!frame || w < 8 || h < 8) return false;
+
+    const int step = w * h > 50000 ? 2 : 1;
+    int lo = 255, hi = 0;
+    for (int y = 0; y < h; y += step)
+        for (int x = 0; x < w; x += step) {
+            const int v = frame[y * w + x];
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+        }
+
+    // Only reject a truly flat frame here. The page may occupy a small part
+    // of the view, so Haller—not a preview contrast heuristic—decides if it
+    // contains words after the still is taken.
+    return hi - lo >= 24;
 }
 
 // Out of memory: which step, and the largest block left (found by trying),

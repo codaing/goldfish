@@ -1,0 +1,29 @@
+{
+  "name": "haller",
+  "version": "0.0.0",
+  "description": "Haller-2 Lite int8 detector and reader plus Haller's page detection, layout and search engine.",
+  "license": "MIT",
+  "build": {
+    "srcDir": "native",
+    "includeDir": "native/int8",
+    "srcFilter": [
+      "+<handwriting.c>",
+      "+<harness.c>",
+      "+<hw_*.c>",
+      "+<int8/hw8.c>"
+    ],
+    "flags": [
+      "-O2",
+      "-ffp-contract=off",
+      "-DHW8_GROUP=2",
+      "-DHW_LEAN_SEARCH",
+      "-DHW_BOX_CAPACITY=80",
+      "-DHW_MAPS_VALUES=4096",
+      "-DHW_LINK_Q=8",
+      "-DHW_LINE_MEMOS=1",
+      "-DHW_DETECTOR_WIDTH=224",
+      "-DHW_DETECTOR_HEIGHT=160",
+      "-DHW_LEAN_RESAMPLE"
+    ]
+  }
+}

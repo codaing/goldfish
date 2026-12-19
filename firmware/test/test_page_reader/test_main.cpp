@@ -45,6 +45,65 @@ void tearDown() {
     word_reader_free();
 }
 
+// A printed 12-word BIP39 seed in two columns. This exercises the production
+// photo detector and layout engine; it deliberately does not test recognition.
+static void test_detect_printed_seed_image() {
+    int w, h, n;
+    uint8_t *img = stbi_load("sim/samples/printed_seed_12.png", &w, &h, &n, 1);
+    TEST_ASSERT_NOT_NULL(img);
+    Page detected = {};
+    const bool ok = page_find(img, w, h, &detected);
+    stbi_image_free(img);
+    TEST_ASSERT_TRUE(ok);
+    int found = 0, guessed = 0;
+    for (int i = 0; i < detected.n; i++) {
+        if (detected.words[i].guessed) guessed++;
+        else found++;
+    }
+    printf("printed seed: %d word boxes found, %d guessed\n", found, guessed);
+    TEST_ASSERT_EQUAL(12, found);
+    TEST_ASSERT_EQUAL(0, guessed);
+}
+
+// The board's live camera gives the detector a 240x180 grayscale frame.
+// Fit the supplied print into that 4:3 view (letterbox, never crop a word),
+// using area averaging just as a camera/downscale path would.
+static void test_detect_printed_seed_camera_frame() {
+    int w, h, n;
+    uint8_t *img = stbi_load("sim/samples/printed_seed_12.png", &w, &h, &n, 1);
+    TEST_ASSERT_NOT_NULL(img);
+    static uint8_t camera[240 * 180];
+    memset(camera, 230, sizeof(camera));
+    const int rw = (w * 180 < h * 240) ? w * 180 / h : 240;
+    const int rh = (w * 180 < h * 240) ? 180 : h * 240 / w;
+    const int ox = (240 - rw) / 2, oy = (180 - rh) / 2;
+    for (int y = 0; y < rh; y++)
+        for (int x = 0; x < rw; x++) {
+            const int x0 = x * w / rw, x1 = (x + 1) * w / rw;
+            const int y0 = y * h / rh, y1 = (y + 1) * h / rh;
+            unsigned sum = 0, count = 0;
+            for (int sy = y0; sy < y1; sy++)
+                for (int sx = x0; sx < x1; sx++) sum += img[sy * w + sx], count++;
+            camera[(oy + y) * 240 + ox + x] = uint8_t(sum / count);
+        }
+    stbi_image_free(img);
+    // On hardware the camera lends its 86,400-byte two-frame buffer as
+    // Haller's search arena after the still has been copied to preview_buf.
+    static uint8_t workspace[2 * 240 * 180];
+    Page detected = {};
+    const bool ok = page_find_with_workspace(camera, 240, 180, workspace, sizeof(workspace), &detected);
+    int found = 0, guessed = 0;
+    if (ok)
+        for (int i = 0; i < detected.n; i++) {
+            if (detected.words[i].guessed) guessed++;
+            else found++;
+        }
+    printf("camera-sized printed seed: %d word boxes found, %d guessed\\n", found, guessed);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL(12, found);
+    TEST_ASSERT_EQUAL(0, guessed);
+}
+
 // Every word offered is the right one, in reading order (left column top to
 // bottom, then the right one), and nearly all of them are offered.
 static void test_reads_page_in_order() {
@@ -331,15 +390,24 @@ static void test_page_on_dark_table() {
     TEST_ASSERT_TRUE(page_find(low, W, H, &page));
     static uint8_t strips[PAGE_MAX_WORDS][WR_H * WR_W];
     int on_table = 0;
+    float left = W, right = 0;
     for (int i = 0; i < page.n; i++) {
         float xy[8];
         page_corners(&page, i, xy);
         on_table += fminf(fminf(xy[1], xy[3]), fminf(xy[5], xy[7])) < H / 20;   // reaches into the band
+        for (int k = 0; k < 4; k++) {
+            left = fminf(left, xy[2 * k]);
+            right = fmaxf(right, xy[2 * k]);
+        }
         page_strip_band(hi, 0, H * Z, Z, 0, 0, &page, i, strips[i]);
     }
     int offered = read_in_order(&strips[0][0], page.n);
     printf("page on a dark table: %d words found, %d on the table, %d read\n", page.n, on_table, offered);
     TEST_ASSERT_EQUAL(0, on_table);
+    // The synthetic page occupies 80% of the full camera width. Words at both
+    // sides must survive Haller's full-frame coordinate mapping.
+    TEST_ASSERT_LESS_THAN(W / 4, left);
+    TEST_ASSERT_GREATER_THAN(3 * W / 4, right);
     TEST_ASSERT_GREATER_OR_EQUAL(19, offered);
     free(low);
     free(hi);
@@ -609,6 +677,8 @@ static void test_fit_slots() {
 
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_detect_printed_seed_image);
+    RUN_TEST(test_detect_printed_seed_camera_frame);
     RUN_TEST(test_reads_page_in_order);
     RUN_TEST(test_board_sized_bands);
     RUN_TEST(test_band_shift);

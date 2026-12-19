@@ -1,54 +1,52 @@
 #pragma once
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
-// Finds the handwritten words on a photo of a backup (any paper: plain,
-// ruled, a printed card; one or more columns; numbered or not) and cuts each
-// into a strip for word_reader.
+// Haller-2 Lite detects the complete photo, including the document and individual word regions.
+// Haller's layout engine groups and orders the detected words. The result is kept as geometry only;
+// Goldfish still crops the words, presents the review UI, and validates the BIP-39 seed.
 //
-//   1. paper brightness per 16x16 block -> ink = clearly darker than its paper
-//      (by up to a fifth; less on a page whose darkest strokes are faint)
-//   2. tilt: the angle (within +-15 degrees) at which ink rows line up best
-//   3. rows: where ink lies along that angle; ruled lines are too thin to count
-//   4. words: within a row, ink separated by a gap wider than the row height;
-//      a letter run into the one below it (a blurry still) is cut between the rows
-//   5. order: columns left to right, then rows top to bottom. A column starts
-//      where several words start (columns are left-aligned; a long word may
-//      reach under the next one), and starts closer than a word is wide are
-//      one (a printed row number joins some words, not others); specks far smaller than the page's words
-//      are dropped, pieces of one word in a column's row joined, and two
-//      words run together across a column's start cut apart
-//   6. not words: a short piece on the dark table's edge (a card's corner),
-//      and a heading over a column (a card's printed "FINGERPRINT", a title)
-//   7. gaps: where a column skips a row (a word too faint to find), a guessed
-//      word in its place, so the words after it keep their numbers
-// Each word is cut along the tilt into a WR_H x WR_W strip, its row filling
-// about two thirds of the height, the way the strips were made for training.
+// The photo is grayscale, one byte per pixel. The detector fits the whole image into its input
+// while preserving aspect ratio, then refines the detection on the document region when useful.
+// Each detected word is expressed in a common, tilted coordinate system so the existing band
+// capture and strip extraction code can use it.
 //
-// No perspective correction yet: a photo taken at a steep angle won't line up.
-// Every buffer is wiped and freed before page_find returns; Page holds only
-// geometry.
+// Haller's page-level fingerprint and Word Check Code reading are not enabled here: Goldfish's
+// existing review and BIP-39 validation remain responsible for accepting the seed.
+
+// Temporary detector/search buffers are wiped before return; Page holds only geometry.
 
 #define PAGE_MAX_WORDS 160
 
-struct PageWord {
+typedef struct PageWord {
     float u0, u1, v0, v1;   // the word's box along the tilt (u across, v down)
     float u_text;           // where its letters start: u0 without a row number joined in front
-    int column;             // reading order: columns, then top to bottom within one
+    int column;             // column group when known; Haller's flattened layouts use 0
     bool guessed;           // no ink found here, but the rows around it leave a gap for a word
     bool unsure;            // as narrow as a stray, kept for a short word that reaches up and down ("day"): a word only if read
     bool edge;              // every letter is next to the table round the page: a corner if short, kept only in a column
     bool apart;             // off the columns, not on a row of theirs (a title, a note): after them in reading order
-};
+} PageWord;
 
-struct Page {
+typedef struct Page {
     int w, h;
     float cos_a, sin_a;     // tilt: u = x cos + y sin, v = -x sin + y cos
     int n;
     PageWord words[PAGE_MAX_WORDS];
-};
+} Page;
 
 // gray: w x h, one byte per pixel. False if no rows of words were found.
+#ifdef __cplusplus
+extern "C" {
+#endif
 bool page_find(const uint8_t *gray, int w, int h, Page *page);
+// Board path: the caller lends a disposable search arena (the camera still buffer after its
+// preview copy). The arena is wiped before return; the photo must remain valid during the call.
+bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page);
+#ifdef __cplusplus
+}
+#endif
 // The strip of page->words[i], WR_H x WR_W (word_reader.h).
 void page_strip(const uint8_t *gray, const Page *page, int i, uint8_t *strip);
 // The same strip cut from a sharper picture of the same view, `zoom` times
