@@ -297,6 +297,15 @@ bool word_reader_haller_read(const uint8_t *strip, bool (*allowed)(int), WordRes
     uint8_t *ink = scratch;
     float *logits = (float *)(scratch + WR_H * WR_W);
     haller_ink_strip(strip, ink);
+    // The int8 network has a non-zero language prior even for an entirely
+    // blank crop. Never let that prior turn empty paper into a BIP39 word.
+    bool has_ink = false;
+    for (int i = 0; i < WR_H * WR_W; i++)
+        if (ink[i]) { has_ink = true; break; }
+    if (!has_ink) {
+        secure_zero(ink, WR_H * WR_W);
+        return false;
+    }
     const int frames = hw8_reader_logits(&haller_reader, ink, WR_W, buf_b, BUF_B_BYTES, logits);
     if (frames != WR_T) {
         secure_zero(ink, WR_H * WR_W);
