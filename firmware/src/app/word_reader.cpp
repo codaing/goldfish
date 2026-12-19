@@ -187,7 +187,7 @@ static void walk(Decoder *dc, int lo, int hi, int d, float sc4) {
     }
 }
 
-// The `want` (2..WR_TOPK) best words into words/scores, best first; returns how many.
+// The two best BIP39 words into words/scores, best first; returns how many.
 static int decode_top(const float *logp, bool (*allowed)(int), int want, int *words, float *scores) {
     Decoder &dc = *(Decoder *)buf_a;
     dc.logp = logp;
