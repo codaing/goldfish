@@ -113,7 +113,14 @@ static enum { CAM_OFF, CAM_FAILED, CAM_IDLE, CAM_BUSY } state = CAM_OFF;
 // it was given is written again no sooner than the rows above the preview's
 // of a later frame.
 #define SLOT (CAM_W * OUT_H)
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+// The 3.5-inch build has 11.9 KB of verified static-RAM headroom. Keep the
+// two camera slots at 86,400 bytes and lend the extra tail to Haller's search
+// arena after the still is taken.
+static uint8_t frame[96 * 1024];
+#else
 static uint8_t frame[2 * SLOT];
+#endif
 static volatile int filling;     // the slot the DMA writes while CAM_BUSY
 static volatile int ready = -1;  // a whole frame the app hasn't had yet
 static int shown = -1;           // the slot last given to the app
@@ -294,7 +301,7 @@ static bool wait_frames(int n);
 // columns are then the view's middle at twice the size. Waited for, like a band.
 static const uint8_t *zoom_frame(int *width, int *height) {
     const int zw = CAM_W * CAM_ZOOM, zh = CAM_H * CAM_ZOOM;
-    static_assert(CAM_W * CAM_ZOOM * OUT_H == sizeof(frame), "the zoomed rows fill frame");
+    static_assert(CAM_W * CAM_ZOOM * OUT_H <= sizeof(frame), "the zoomed rows fit in frame");
     stop_capture();
     bool settle = !zoomed;
     if (!zoomed) {
@@ -311,7 +318,7 @@ static const uint8_t *zoom_frame(int *width, int *height) {
     channel_config_set_write_increment(&dc, true);
     channel_config_set_transfer_data_size(&dc, DMA_SIZE_8);
     channel_config_set_dreq(&dc, pio_get_dreq(pio, sm, false));
-    dma_channel_configure(dma_ch, &dc, frame, &pio->rxf[sm], sizeof(frame), true);
+    dma_channel_configure(dma_ch, &dc, frame, &pio->rxf[sm], (size_t)CAM_W * CAM_ZOOM * OUT_H, true);
     pio_sm_set_enabled(pio, sm, true);
     uint32_t t0 = millis();
     while (dma_channel_is_busy(dma_ch) && millis() - t0 < 1000) {}
@@ -324,7 +331,7 @@ static const uint8_t *zoom_frame(int *width, int *height) {
     }
     for (int y = 0; y < OUT_H; y++)   // each row moves down, never over one still to come
         memmove(frame + y * CAM_W, frame + y * zw + (zw - CAM_W) / 2, CAM_W);
-    memset(frame + SLOT, 0, SLOT);    // the rest of the picture
+    memset(frame + SLOT, 0, sizeof(frame) - SLOT);    // the rest of the picture and the Haller search tail
     shown = 0;
     cam_err[0] = 0;
     *width = CAM_W;

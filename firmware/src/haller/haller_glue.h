@@ -4,7 +4,7 @@
 // Haller reads a whole handwritten page from one picture: it finds the words, reads them, and checks them against
 // the fingerprint or the Word Check Code written on the page when there is one. It needs no memory of its own: during
 // a reading it borrows three blocks the signer does not use then, and gives them back wiped:
-//   - search: the camera's frame (the still's memory, 86,400 bytes on the board): what the reading finds on the page
+//   - search: the camera's frame (86,400 bytes on the 2-inch board; 98,304 on the 3.5-inch board): what the reading finds on the page
 //   - scratch: one block of the heap (HALLER_SCRATCH_BYTES): the work of one step
 //   the largest block (the camera's frame) also holds the last step, the analysis of the words read, once the
 //   reading no longer needs what it found there

@@ -32,11 +32,12 @@ Not yet run on a real board. Where each statement comes from:
 - **Memory** (measured with the engine's memory counters on my test sets, and in the simulator): Haller needs no
   memory of its own. During a reading it borrows three blocks that Goldfish does not use at that time, and wipes them
   before it gives them back:
-  - the camera frame (86,400 bytes), for what the reading finds on the page: 67 KB on a typical page, 81 KB for
-    99 % of the pages, 106 KB at most. The frame alone holds 99.5 % of the pages of my test sets; 128 KB would hold
-    all of them. A page that needs more stops with a clear error, never with a wrong reading. At the end of a
-    reading, once what it found is no longer needed, the frame also holds the analysis of the words read (about
-    74 KB for 24 words);
+  - the camera frame, for what the reading finds on the page: 86,400 bytes on the 2-inch board and 98,304 bytes on
+    the 3.5-inch board. In the test sets, the peak was 67 KB on a typical page, 81 KB for 99 % of pages, and 106 KB
+    at most; 128 KB held all of them. The larger 3.5-inch buffer uses verified static-RAM headroom, without reducing
+    the app or core heap budgets. A page that still needs more stops with a clear error, never with a wrong reading.
+    At the end of a reading, once what it found is no longer needed, the frame also holds the analysis of the words
+    read (about 74 KB for 24 words);
   - one block of the heap, for the work of one step (75,008 bytes);
   - the preview buffer (43,200 bytes), which no screen shows during a reading: a cache of the network outputs
     (the same readings as with 64 KB, at about the same speed; with its table of 32 entries the floor is 36 KB, below
