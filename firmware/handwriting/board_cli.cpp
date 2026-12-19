@@ -71,7 +71,7 @@ int main(int argc, char **argv) {
 
         // page_find_words: guessed rows (a gap in a column) only if words are missing
         int nc = 0, sure = 0;
-        bool found = page_find_with_workspace(still, SW, SH, page_search, sizeof(page_search), &page);
+        bool found = page_find_legacy(still, SW, SH, &page);
         for (int i = 0; found && i < page.n; i++) sure += !page.words[i].guessed && !page.words[i].unsure;
         int want = sure > 16 ? 24 : 12;
         for (int i = 0; found && i < page.n; i++) {

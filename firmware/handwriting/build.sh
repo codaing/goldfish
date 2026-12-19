@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the firmware's Haller page detector + word reader as native camera tools.
+# Build the legacy fallback page segmenter + Haller int8 word reader as native camera tools.
 set -euo pipefail
 cd "$(dirname "$0")"
 FW=..
@@ -48,21 +48,11 @@ if [ ! -f "$OBJ/wally.o" ] || [ "$FW/lib/wally/wally_amalgamation.c" -nt "$OBJ/w
         -I$WALLY/src/ccan -I$WALLY/src/secp256k1/include -c $FW/lib/wally/wally_amalgamation.c -o "$OBJ/wally.o"
 fi
 
-# Match lib/haller/library.json: the lean search/layout engine and int8 network.
-HFLAGS=(-O2 -ffp-contract=off -std=gnu99 -DHW8_GROUP=2 -DHW_LEAN_SEARCH
-        -DHW_BOX_CAPACITY=80 -DHW_MAPS_VALUES=4096 -DHW_LINK_Q=8 -DHW_LINE_MEMOS=1
-        -DHW_DETECTOR_WIDTH=224 -DHW_DETECTOR_HEIGHT=160 -DHW_LEAN_RESAMPLE
-        -I"$HALLER" -I"$HALLER/int8" -I"$FW/src/app" -I"$FW/include")
-HALLER_SOURCES=(
-    "$HALLER/handwriting.c" "$HALLER/harness.c"
-    "$HALLER/hw_read.c" "$HALLER/hw_search.c" "$HALLER/hw_maps.c"
-    "$HALLER/hw_layout.c" "$HALLER/hw_numbers.c" "$HALLER/hw_find.c"
-    "$HALLER/hw_words.c" "$HALLER/hw_reading.c" "$HALLER/hw_bip39.c"
-    "$HALLER/hw_verify.c" "$HALLER/hw_seed.c" "$HALLER/hw_settings_default.c"
-    "$HALLER/hw_math.c" "$HALLER/hw_exp.c" "$HALLER/hw_log.c"
-    "$HALLER/hw_hypot.c" "$HALLER/hw_atan2.c" "$HALLER/hw_sin.c" "$HALLER/hw_cos.c"
-    "$HALLER/int8/hw8.c" "$FW/src/app/haller_detector.c"
-)
+# The native camera tools exercise the legacy fallback segmenter and the same
+# Haller int8 per-word reader used when a page-level Haller capture is unavailable.
+HFLAGS=(-O2 -ffp-contract=off -std=gnu99 -DHW8_GROUP=2
+        -I"$HALLER/int8" -I"$FW/src/app" -I"$FW/include")
+HALLER_SOURCES=("$HALLER/int8/hw8.c")
 HALLER_OBJECTS=()
 for src in "${HALLER_SOURCES[@]}"; do
     obj="$OBJ/haller_$(basename "${src%.c}").o"
@@ -71,7 +61,8 @@ for src in "${HALLER_SOURCES[@]}"; do
 done
 
 WEIGHT_FILE="$(cd "$WEIGHTS" && pwd)/haller-2-board.bin"
-WEIGHT_DEFINE="-DHW8_WEIGHTS_FILE=\"$WEIGHT_FILE\""
+MODEL_FILE="$(cd "$WEIGHTS" && pwd)/haller-2.bin"
+WEIGHT_DEFINE="-DHW8_WEIGHTS_FILE=\"$WEIGHT_FILE\" -DHALLER_MODEL_FILE=\"$MODEL_FILE\""
 g++ -c -x assembler-with-cpp "$WEIGHT_DEFINE" \
     "$FW/src/haller/weights.S" -o "$OBJ/hw8_weights.o"
 
@@ -81,7 +72,7 @@ CXXFLAGS=(-std=gnu++17 -O2 -w $DEF -DHW8_WORD_READER
 APP_SOURCES=(
     "$FW/src/app/page_reader.cpp" "$FW/src/app/word_reader.cpp"
     "$FW/src/app/seed_create.cpp" "$FW/src/app/bip39_english.cpp"
-    "$FW/src/app/seedqr.cpp" "$FW/src/app/haller_page.cpp"
+    "$FW/src/app/seedqr.cpp"
     native_parallel.cpp
 )
 APP_OBJECTS=()

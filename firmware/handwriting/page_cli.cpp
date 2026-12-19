@@ -43,7 +43,7 @@ int main(int argc, char **argv) {
                 g[y * sw + x] = uint8_t(sum / (f * f));
             }
         stbi_image_free(img);
-        bool found = page_find(g, sw, sh, &page);
+        bool found = page_find_legacy(g, sw, sh, &page);
         printf("{\"file\": \"%s\", \"scale\": %d, \"size\": [%d, %d], \"words\": [", argv[a], f, sw, sh);
         for (int i = 0; found && i < page.n; i++) {
             page_strip(g, &page, i, strip);
