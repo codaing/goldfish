@@ -462,7 +462,8 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
 
     hw_det *d = NULL;
     if (!detect(&ctx, NULL, scratch, SCRATCH_BYTES, &d)) { HDBG("HALLER full detect failed\\n"); goto done; }
-    HDBG("HALLER full: word_boxes=%d cards=%d numbers=%d all_boxes=%d\\n", d->words.n, d->cards, d->numbers.n, ctx.nboxes);
+    HDBG("HALLER full: word_boxes=%d cards=%d numbers=%d all_boxes=%d reassigned=%d search_left=%u\\n",
+          d->words.n, d->cards, d->numbers.n, ctx.nboxes, d->reassigned, (unsigned)ctx.search.left);
     int region[4];
     if (document_region(&ctx, d, region)) {
         HDBG("HALLER doc ROI=%d,%d-%d,%d\\n", region[0], region[1], region[2], region[3]);
@@ -484,7 +485,8 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     const hw_arena before = ctx.search;
     const int boxes_before = ctx.nboxes;
     const int found = hw_find_words(&ctx, 0, 0, &layout, &nf);
-    HDBG("HALLER layout: found=%d count=%d not_found=%s\\n", found, layout.count, nf.message);
+    HDBG("HALLER layout: found=%d count=%d not_found=%s search_left=%u\\n",
+          found, layout.count, nf.message, (unsigned)ctx.search.left);
     if (found > 0 && page_from_layout(&layout, &settings, w, h, page)) {
         ok = true;
     } else {
@@ -494,6 +496,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         ctx.nboxes = boxes_before;
         ctx.det = d;
         ok = page_from_boxes(&ctx, d, w, h, page);
+        HDBG("HALLER boxes fallback: ok=%d words=%d search_left=%u\\n", ok, page->n, (unsigned)ctx.search.left);
     }
 
     // Do not retry on an arbitrary center crop: the whole camera frame is the
