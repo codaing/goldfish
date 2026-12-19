@@ -18,6 +18,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#ifdef HALLER_DEBUG
+#include <stdio.h>
+#define HDBG(...) fprintf(stderr, __VA_ARGS__)
+#else
+#define HDBG(...) ((void)0)
+#endif
 
 extern const hw_settings hw_settings_default;
 extern const uint8_t hw8_weights[], hw8_weights_end[];
@@ -397,6 +403,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
 bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page) {
     if (page) memset(page, 0, sizeof(*page));
     if (!gray || !page || w < 8 || h < 8 || !search || search_size < 32 * 1024) return false;
+    HDBG("HALLER page input=%dx%d search=%u\\n", w, h, (unsigned)search_size);
     if (!open_detector()) {
         wipe(search, search_size);
         return false;
@@ -438,15 +445,21 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     if (hw_ctx_photo(&ctx, gray, w, h)) goto done;
 
     hw_det *d = NULL;
-    if (!detect(&ctx, NULL, scratch, SCRATCH_BYTES, &d)) goto done;
+    if (!detect(&ctx, NULL, scratch, SCRATCH_BYTES, &d)) { HDBG("HALLER full detect failed\\n"); goto done; }
+    HDBG("HALLER full: word_boxes=%d cards=%d numbers=%d all_boxes=%d\\n", d->words.n, d->cards, d->numbers.n, ctx.nboxes);
     int region[4];
     if (document_region(&ctx, d, region)) {
+        HDBG("HALLER doc ROI=%d,%d-%d,%d\\n", region[0], region[1], region[2], region[3]);
         // Haller's own two-stage flow: first locate the document in the full
         // photo, then run the detector again on that region at higher scale.
         if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, region, scratch, SCRATCH_BYTES, &d)) {
+            HDBG("HALLER doc detect failed; retry full\\n");
             if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, NULL, scratch, SCRATCH_BYTES, &d))
                 goto done;
         }
+        HDBG("HALLER doc: word_boxes=%d cards=%d numbers=%d all_boxes=%d\\n", d->words.n, d->cards, d->numbers.n, ctx.nboxes);
+    } else {
+        HDBG("HALLER no doc ROI\\n");
     }
     ctx.det = d;
 
@@ -455,6 +468,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     const hw_arena before = ctx.search;
     const int boxes_before = ctx.nboxes;
     const int found = hw_find_words(&ctx, 0, 0, &layout, &nf);
+    HDBG("HALLER layout: found=%d count=%d not_found=%s\\n", found, layout.count, nf.message);
     if (found > 0 && page_from_layout(&layout, &settings, w, h, page)) {
         ok = true;
     } else {
@@ -474,12 +488,14 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         const int rw = w * 7 / 10;
         const int region[4] = {(w - rw) / 2, 0, (w + rw) / 2, h};
         if (!hw_ctx_photo(&ctx, gray, w, h) && detect(&ctx, region, scratch, SCRATCH_BYTES, &d)) {
+            HDBG("HALLER center ROI=%d,%d-%d,%d word_boxes=%d cards=%d numbers=%d\\n", region[0], region[1], region[2], region[3], d->words.n, d->cards, d->numbers.n);
             ctx.det = d;
             hw_layout zoom_layout = {0};
             hw_not_found zoom_nf = {0};
             const hw_arena zoom_before = ctx.search;
             const int zoom_boxes = ctx.nboxes;
             const int zoom_found = hw_find_words(&ctx, 0, 0, &zoom_layout, &zoom_nf);
+            HDBG("HALLER center layout: found=%d count=%d not_found=%s\\n", zoom_found, zoom_layout.count, zoom_nf.message);
             if (zoom_found > 0 && page_from_layout(&zoom_layout, &settings, w, h, page)) {
                 ok = true;
             } else {
@@ -492,6 +508,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     }
 
 done:
+    HDBG("HALLER page result=%d words=%d\\n", ok, ok ? page->n : 0);
     if (!ok) memset(page, 0, sizeof(*page));
     wipe(&ctx, sizeof(ctx));
     wipe(memo_buffer, sizeof(memo_buffer));
