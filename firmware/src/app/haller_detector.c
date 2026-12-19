@@ -343,10 +343,57 @@ static bool box_quad_photo(hw_ctx *ctx, const hw_det *d, int box, double q[8]) {
     return true;
 }
 
-// Haller supplies word boxes, columns and candidate reading orders. Its full
-// hw_find_words routine also reads number/fingerprint lines with the float reader;
-// Goldfish uses Haller-2 Lite for each word instead, so keep this adapter at the
-// detector/layout boundary and preserve the original detector box geometry.
+static bool page_from_layout(const hw_layout *layout, int w, int h, Page *page) {
+    if (!layout || layout->count <= 0 || layout->count > PAGE_MAX_WORDS || !layout->quads ||
+        !layout->orders.order || layout->orders.n <= 0 || layout->orders.count != layout->count)
+        return false;
+    const int count = layout->count;
+    const int32_t *order = layout->orders.order[0];
+    double dx_sum = 0, dy_sum = 0;
+    for (int k = 0; k < count; k++) {
+        const int idx = order[k];
+        if (idx < 0 || idx >= count) return false;
+        const double *q = layout->quads + (size_t)idx * 8;  // first Haller crop variant, already in photo pixels
+        const double dx = (q[2] - q[0]) + (q[4] - q[6]);
+        const double dy = (q[3] - q[1]) + (q[5] - q[7]);
+        const double len = sqrt(dx * dx + dy * dy);
+        if (len > 0) dx_sum += dx / len, dy_sum += dy / len;
+    }
+    const double angle = atan2(dy_sum, dx_sum), c = cos(angle), s = sin(angle);
+    page->w = w;
+    page->h = h;
+    page->cos_a = (float)c;
+    page->sin_a = (float)s;
+    page->n = count;
+    for (int k = 0; k < count; k++) {
+        const int idx = order[k];
+        const double *q = layout->quads + (size_t)idx * 8;
+        double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
+        for (int j = 0; j < 4; j++) {
+            const double x = q[2 * j], y = q[2 * j + 1];
+            const double u = x * c + y * s, v = -x * s + y * c;
+            if (u < u0) u0 = u;
+            if (u > u1) u1 = u;
+            if (v < v0) v0 = v;
+            if (v > v1) v1 = v;
+        }
+        if (u1 <= u0 || v1 <= v0) return false;
+        PageWord *p = &page->words[k];
+        memset(p, 0, sizeof(*p));
+        p->u0 = (float)u0;
+        p->u1 = (float)u1;
+        p->v0 = (float)v0;
+        p->v1 = (float)v1;
+        p->u_text = p->u0;
+        p->column = 0;  // Haller's orders are already flattened into reading order.
+        p->guessed = layout->doubtful && layout->doubtful[idx];
+    }
+    return true;
+}
+
+// Haller's top-level layout search uses the same detected boxes already produced
+// by the board's streaming int8 detector. Number/fingerprint OCR is disabled;
+// Goldfish's Haller-2 Lite reader handles each resulting word strip.
 static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *page) {
     const int copy_base = ctx->nboxes;
     hw_cols columns = {0};
@@ -476,11 +523,11 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     engine.classes = 38;
     engine.words = 2048;
     engine.channels[HW_CH_WORD] = 0;
-    engine.channels[HW_CH_NUMBER] = 1;
+    engine.channels[HW_CH_NUMBER] = -1;
     engine.channels[HW_CH_CARD] = 2;
     engine.channels[HW_CH_HEIGHT] = 7;
     engine.channels[HW_CH_CARD_KERNEL] = 8;
-    engine.channels[HW_CH_LINK] = 9;
+    engine.channels[HW_CH_LINK] = -1;
     // Haller-2 detector map indices from the pinned haller-weights.json manifest.
     // These three line maps are required by Haller's layout engine: their presence
     // marks this as the reassigned Haller-2 detector (not the older Haller-1 path).
@@ -488,6 +535,11 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     engine.channels[HW_CH_CODE] = 4;
     engine.channels[HW_CH_OTHER_TEXT] = 5;
     engine.height_factor = 1.0;
+    static hw_network layout_net = {0};
+    layout_net.classes = 38;
+    engine.net = &layout_net;
+    engine.word = (hw_word_settings){HW_INPUT_HEIGHT, 256, 64, 3.0, 1.6};
+    engine.beam = 30.0f;
 
     wipe(memo_buffer, sizeof(memo_buffer));
     hw_ctx ctx = {0};
@@ -517,8 +569,26 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     }
     ctx.det = d;
 
-    ctx.det = d;
-    ok = page_from_boxes(&ctx, d, w, h, page);
+    hw_layout layout = {0};
+    hw_not_found not_found = {0};
+    const int layout_status = hw_find_words(&ctx, 0, 0, &layout, &not_found);
+    HDBG("HALLER full layout status=%d words=%d variants=%d orders=%d complete=%d search_left=%u\\n",
+         layout_status, layout.count, layout.variants, layout.orders.n, layout.complete, (unsigned)ctx.search.left);
+    if (layout_status > 0)
+        ok = page_from_layout(&layout, w, h, page);
+
+    if (!ok) {
+        // Haller may refuse an incomplete or ambiguous layout. Keep its raw
+        // word boxes available for review rather than discarding the page.
+        if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, NULL, scratch, scratch_size, &d)) goto done;
+        if (document_region(&ctx, d, region)) {
+            if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, region, scratch, scratch_size, &d)) {
+                if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, NULL, scratch, scratch_size, &d)) goto done;
+            }
+        }
+        ctx.det = d;
+        ok = page_from_boxes(&ctx, d, w, h, page);
+    }
 
     // Do not retry on an arbitrary center crop: the whole camera frame is the
     // detection domain. Haller's document-region refinement above is derived
