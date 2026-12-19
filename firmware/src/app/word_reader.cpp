@@ -558,7 +558,7 @@ bool word_reader_haller_read(const uint8_t *strip, bool (*allowed)(int), WordRes
     const int frames = hw8_reader_logits(&haller_reader, ink, WR_W, buf_b, sizeof(int16_t) * BUF_B, logits);
     if (frames != WR_T) {
         secure_zero(ink, WR_H * WR_W);
-        secure_zero(logits, sizeof(float) * 37 * WR_T);
+        secure_zero(logits, sizeof(float) * 38 * WR_T);
         return false;
     }
 
@@ -597,7 +597,7 @@ bool word_reader_haller_read(const uint8_t *strip, bool (*allowed)(int), WordRes
     }
     secure_zero(logp, sizeof(float) * WR_T * WR_C);
     secure_zero(ink, WR_H * WR_W);
-    secure_zero(logits, sizeof(float) * 37 * WR_T);
+    secure_zero(logits, sizeof(float) * 38 * WR_T);
     return out->word >= 0 && out->margin >= WR_MIN_MARGIN;
 }
 
