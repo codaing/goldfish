@@ -725,6 +725,7 @@ static void handle_wallet_payload(QrPayload &p) {
 
 static void handle_confirm_payload(QrPayload &p);
 static bool page_probe(const uint8_t *frame, int w, int h);
+static const char *const SEED_NO_PICTURE = "No picture yet";
 static const char *const SEED_MISSED = "No words found yet";
 static const char *const SEED_CROWDED = "More light, fill the view";   // PAGE_CROWDED
 static const char *seed_miss = SEED_MISSED;   // why the last look found no words
