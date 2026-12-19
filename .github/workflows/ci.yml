@@ -48,6 +48,8 @@ jobs:
         run: pio test -e test_page_reader
       - name: Unit tests
         run: pio test -e test
+      - name: Build native Haller camera diagnostics
+        run: bash handwriting/build.sh
       - name: Haller-2 Lite word-reader adapter smoke test
         run: pio test -e test_haller
       - name: Haller-2 Lite weights and vendor tests
