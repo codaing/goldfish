@@ -20,6 +20,7 @@ SAMPLES = FIRMWARE / "sim" / "samples"
 def haller_simulator():
     subprocess.run(["pio", "run", "-e", "sim_haller", "-s"], cwd=FIRMWARE, check=True)
     assert HALLER_BINARY.exists()
+    assert device.BINARY.exists(), "building sim_haller must not remove the regular sim binary"
 
 
 @pytest.fixture
