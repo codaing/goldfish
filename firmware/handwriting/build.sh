@@ -62,8 +62,8 @@ done
 
 WEIGHT_FILE="$(cd "$WEIGHTS" && pwd)/haller-2-board.bin"
 MODEL_FILE="$(cd "$WEIGHTS" && pwd)/haller-2.bin"
-WEIGHT_DEFINE="-DHW8_WEIGHTS_FILE=\"$WEIGHT_FILE\" -DHALLER_MODEL_FILE=\"$MODEL_FILE\""
-g++ -c -x assembler-with-cpp "$WEIGHT_DEFINE" \
+WEIGHT_FLAGS=("-DHW8_WEIGHTS_FILE=\"$WEIGHT_FILE\"" "-DHALLER_MODEL_FILE=\"$MODEL_FILE\"")
+g++ -c -x assembler-with-cpp "${WEIGHT_FLAGS[@]}" \
     "$FW/src/haller/weights.S" -o "$OBJ/hw8_weights.o"
 
 CXXFLAGS=(-std=gnu++17 -O2 -w $DEF -DHW8_WORD_READER
@@ -89,4 +89,4 @@ g++ -std=gnu++17 -O2 -w $DEF -DHW8_WORD_READER -I"$FW/include" -I"$WALLY/include
 g++ -std=gnu++17 -O2 -w $DEF -DHW8_WORD_READER -I"$FW/include" -I"$WALLY/include" \
     -I"$FW/src/app" -I"$HALLER" -I"$HALLER/int8" -I"$LVGL" \
     -o "$OUT/board_cli" board_cli.cpp "${LINK[@]}"
-echo "built Haller-backed $OUT/page_cli, $OUT/board_cli (86,400-byte search workspace)"
+echo "built fallback page_cli and board_cli with the Haller int8 word reader"
