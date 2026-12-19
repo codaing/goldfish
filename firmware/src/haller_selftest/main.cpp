@@ -81,18 +81,18 @@ static int64_t now_us() { return (int64_t)time_us_64(); }
 static bool run(const char *label)
 {
     static const int sizes[2][2] = {{224, 288}, {384, 480}};
-    logf("%s\\n", label);
+    logf("%s\n", label);
     for (const auto &hw : sizes) {
         haller_selftest_result r;
         const int e = haller_selftest(&det, &rdr, hw[0], hw[1], work, sizeof work, now_us, &r);
         if (e) {
-            Serial.printf("self test failed (%d)\n", e);
+            logf("self test failed (%d)\n", e);
             return false;
         }
-        Serial.printf("work %dx%d %u bytes\n", hw[1], hw[0], (unsigned)r.detector_work);
-        Serial.printf("detector %dx%d hash %016llx\n", hw[1], hw[0], (unsigned long long)r.detector_hash);
-        Serial.printf("detector+reader hash %016llx\n", (unsigned long long)r.hash);
-        Serial.printf("time detector %lld ms, reader %lld ms (20 strips)\n", (long long)(r.detector_us / 1000),
+        logf("work %dx%d %u bytes\n", hw[1], hw[0], (unsigned)r.detector_work);
+        logf("detector %dx%d hash %016llx\n", hw[1], hw[0], (unsigned long long)r.detector_hash);
+        logf("detector+reader hash %016llx\n", (unsigned long long)r.hash);
+        logf("time detector %lld ms, reader %lld ms (20 strips)\n", (long long)(r.detector_us / 1000),
                       (long long)(r.reader_us / 1000));
     }
     return true;
@@ -102,14 +102,14 @@ void setup()
 {
     Serial.begin(115200);
     if (hw8_open(hw8_weights, (size_t)(hw8_weights_end - hw8_weights), &det, &rdr)) {
-        logf("weights: invalid blob\\n");
+        logf("weights: invalid blob\n");
     } else {
         hw8_set_parallel(nullptr, nullptr);
         if (run("one core")) {
             hw8_set_parallel(two_cores, nullptr);
             run("two cores");
         }
-        logf("done\\n");
+        logf("done\n");
     }
     send_log_when_connected();
 }
