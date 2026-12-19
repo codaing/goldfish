@@ -46,8 +46,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libx11-dev
       - name: Unit tests
         run: pio test -e test
-      - name: Haller handwriting tests
-        run: pio test -e test_haller
+      - name: Haller-2 Lite host tests
+        run: uv run --with numpy --with pytest python -m pytest haller/tests
       - name: End-to-end tests
         run: uv run --with-requirements e2e/requirements.txt pytest e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -68,6 +68,8 @@ jobs:
             artifact: firmware-rp2350-touch-lcd-2
           - target: rp2350_touch_lcd_3_5
             artifact: firmware-rp2350-touch-lcd-3-5
+          - target: haller_selftest
+            artifact: haller-2-lite-selftest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

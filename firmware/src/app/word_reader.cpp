@@ -8,9 +8,6 @@
 #include "seed_create.h"
 #include "seedqr.h"
 #include "word_model.h"
-#ifdef GOLDFISH_HALLER_READER
-#include "haller_word.h"
-#endif
 
 static_assert(WM_H == WR_H && WM_W == WR_W && WM_T == WR_T && WM_C == WR_C, "word_model.h doesn't match");
 
@@ -503,66 +500,25 @@ void word_reader_decode(const float *logp, bool (*allowed)(int), WordResult *out
     if (n >= 1) out->margin = sc[0] - (n == 2 ? sc[1] : NO_SCORE);
 }
 
-// The original reader is tuned for the low-resolution Goldfish camera.
-static int legacy_top(const uint8_t *strip, bool (*allowed)(int), int k, int *words, float *scores) {
+int word_reader_top(const uint8_t *strip, bool (*allowed)(int), int k, int *words, float *scores) {
+    if (!buf_a) return 0;
+    if (k < 2) k = 2;
+    if (k > WR_TOPK) k = WR_TOPK;
     float *logp = (float *)buf_b;
-    static_assert(sizeof(float) * WR_T * WR_C <= sizeof(int16_t) * BUF_B, "logp doesn't fit in buf_b");
     word_reader_logp(strip, logp, nullptr);
     int n = decode_top(logp, allowed, k, words, scores);
     secure_zero(logp, sizeof(float) * WR_T * WR_C);
     return n;
 }
 
-static int read_top(const uint8_t *strip, bool (*allowed)(int), int k, int *words, float *scores, float *min_margin) {
-    *min_margin = WR_MIN_MARGIN;
-    if (!buf_a) return 0;
-    if (k < 2) k = 2;
-    if (k > WR_TOPK) k = WR_TOPK;
-    int n = legacy_top(strip, allowed, k, words, scores);
-#ifdef GOLDFISH_HALLER_READER
-    // The existing reader wins on clear crops. Try Haller's independently
-    // trained model, local-contrast preprocessing and CTC decoder when the
-    // original cannot distinguish its two best readings. Don't compare raw
-    // scores from the two networks, or add them as independent evidence.
-    if (n < 2 || scores[0] - scores[1] < WR_MIN_MARGIN) {
-        int hw[WR_TOPK];
-        float hs[WR_TOPK];
-        int hn = haller_word_top(strip, buf_b, sizeof(int16_t) * BUF_B,
-                                 buf_a, sizeof(int16_t) * BUF_A, allowed, k, hw, hs);
-        // Haller-2 uses a temperature of 2.2. Require a raw lead of at
-        // least 7, conservatively ~95% in a two-candidate comparison.
-        // This is NOT a calibrated probability for Goldfish's camera.
-        constexpr float HALLER_MARGIN = 7.0f;
-        if (hn >= 2 && hs[0] - hs[1] >= HALLER_MARGIN) {
-            n = hn;
-            *min_margin = HALLER_MARGIN;
-            memcpy(words, hw, n * sizeof(*words));
-            memcpy(scores, hs, n * sizeof(*scores));
-        }
-        secure_zero(hw, sizeof(hw));
-        secure_zero(hs, sizeof(hs));
-    }
-#endif
-    return n;
-}
-
-int word_reader_top(const uint8_t *strip, bool (*allowed)(int), int k, int *words, float *scores) {
-    float min_margin;
-    return read_top(strip, allowed, k, words, scores, &min_margin);
-}
-
 bool word_reader_read(const uint8_t *strip, bool (*allowed)(int), WordResult *out) {
     out->word = -1;
     out->margin = 0;
-    int w[2];
-    float sc[2];
-    float min_margin;
-    int n = read_top(strip, allowed, 2, w, sc, &min_margin);
-    if (n) {
-        out->word = w[0];
-        out->margin = sc[0] - (n == 2 ? sc[1] : NO_SCORE);
-    }
-    secure_zero(w, sizeof(w));
-    secure_zero(sc, sizeof(sc));
-    return out->word >= 0 && out->margin >= min_margin;
+    if (!buf_a) return false;
+    float *logp = (float *)buf_b;   // free once the network is done with it (see word_reader_logp)
+    static_assert(sizeof(float) * WR_T * WR_C <= sizeof(int16_t) * BUF_B, "logp doesn't fit in buf_b");
+    word_reader_logp(strip, logp, nullptr);
+    word_reader_decode(logp, allowed, out);
+    secure_zero(logp, sizeof(float) * WR_T * WR_C);
+    return out->word >= 0 && out->margin >= WR_MIN_MARGIN;
 }

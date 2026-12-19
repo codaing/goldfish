@@ -85,8 +85,7 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *a, uint8_t *px) {
 // buffers there to keep the RP2350B heap budget intact; LVGL flushes the
 // display in smaller strips. Keep the original 2-inch buffers unchanged.
 #ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
-// Keep the two partial buffers small enough to preserve Haller-2's heap reserve.
-constexpr int DISPLAY_BUF_LINES = 6;
+constexpr int DISPLAY_BUF_LINES = 24;
 #else
 constexpr int DISPLAY_BUF_LINES = 40;
 #endif

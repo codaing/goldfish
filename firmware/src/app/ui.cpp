@@ -23,9 +23,6 @@
 #include "version.h"
 #include "wallet.h"
 #include "word_reader.h"
-#ifdef GOLDFISH_HALLER_FULL
-#include "../haller_full/haller_full.h"
-#endif
 #include "src/libs/qrcode/qrcodegen.h"
 #include "src/stdlib/builtin/lv_tlsf.h"
 
@@ -83,13 +80,7 @@ static void show(lv_obj_t *scr) {
     }
     lv_obj_add_event_cb(scr, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, nullptr);
 #ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
-    // A full-screen fade layer scales with panel area (320x480 RGB565).
-    // Avoid allocating that transient layer from the constrained RP2350 LVGL
-    // pool while bringing up the larger panel. The 2-inch transition remains
-    // unchanged; screen-loaded events still run on the direct load.
-    // Immediate transition without a full-screen fade layer, but still
-    // delete the previous screen. lv_screen_load() sets auto_del=false and
-    // leaked every old screen on the 3.5-inch target after each navigation.
+    // Avoid a full-screen fade layer on the larger panel's constrained LVGL pool.
     lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_NONE, 0, 0, true);
 #else
     lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_FADE_IN, 120, 0, true);
@@ -469,9 +460,7 @@ static void build_home() {
 // ---------------------------------------------------------------- scanning
 #define PREV_W 240
 #define PREV_H 180
-// Keep the camera's 4:3 source buffer small for QR/page processing and RAM.
-// The 3.5-inch portrait panel displays that same frame scaled to a 320x240
-// viewport (full panel width); the original 2-inch layout stays 240x180.
+// Keep the camera's 4:3 source buffer small; scale its view to the larger panel.
 #ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
 #define PREV_VIEW_W 320
 #define PREV_VIEW_H 240
@@ -907,9 +896,7 @@ static void corners(lv_obj_t *parent, int cx, int cy, int cw, int ch) {
 // back from the word reader (reads fail until it's set up again), so the
 // picture is never the reader's working memory.
 static void preview_image(lv_obj_t *scr) {
-#ifndef GOLDFISH_HALLER_FULL
     if (word_reader_holds(preview_buf)) word_reader_free();
-#endif
     preview_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
     preview_dsc.header.cf = LV_COLOR_FORMAT_L8;
     preview_dsc.header.w = PREV_W;
@@ -977,21 +964,21 @@ static void build_scan(ScanMode mode) {
     if (!seed) {
         zoom_chip = chip(scr, "1x", TEXT, SURFACE);
         lv_obj_update_layout(zoom_chip);   // between the corner marks, mid right
-        lv_obj_align(zoom_chip, LV_ALIGN_TOP_RIGHT, -6, BAR + (PREV_VIEW_H - lv_obj_get_height(zoom_chip)) / 2);
+        lv_obj_align(zoom_chip, LV_ALIGN_TOP_RIGHT, -6, BAR + (PREV_H - lv_obj_get_height(zoom_chip)) / 2);
         lv_obj_add_flag(zoom_chip, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_ext_click_area(zoom_chip, 10);
         lv_obj_add_event_cb(zoom_chip, [](lv_event_t *) { ui_scan_zoom(); }, LV_EVENT_CLICKED, nullptr);
         lv_obj_add_event_cb(preview_img, [](lv_event_t *) { ui_scan_zoom(); }, LV_EVENT_SHORT_CLICKED, nullptr);
     }
     // a seed: a square as tall as the preview (a QR, or a written page, is still read anywhere in the picture)
-    if (seed) corners(scr, W / 2, BAR + PREV_VIEW_H / 2, PREV_VIEW_H - 16, PREV_VIEW_H - 16);
-    else corners(scr, W / 2, BAR + PREV_VIEW_H / 2, 150, 150);
+    if (seed) corners(scr, W / 2, BAR + PREV_H / 2, PREV_H - 16, PREV_H - 16);
+    else corners(scr, W / 2, BAR + PREV_H / 2, 150, 150);
     page_armed = !page_retake;
     page_retake = false;
     last_probe = lv_tick_get();
 
     scan_msg = text(scr, prompts[mode], &inter_17_semi, TEXT, LV_TEXT_ALIGN_CENTER);
-    lv_obj_align(scan_msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + (seed ? 18 : 14));
+    lv_obj_align(scan_msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + (seed ? 18 : 14));
     scan_sub = text(scr, "", &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
     // one line each, kept off the screen edge: status texts are written to fit, this only catches a slip
     lv_obj_t *lines[] = {scan_msg, scan_sub};
@@ -999,7 +986,7 @@ static void build_scan(ScanMode mode) {
         lv_obj_set_width(l, CW);
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     }
-    lv_obj_align(scan_sub, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + (seed ? 44 : 40));
+    lv_obj_align(scan_sub, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + (seed ? 44 : 40));
     scan_hints = nullptr;
     shutter = hold_tip = nullptr;
     hold_last = 0;   // a new, empty ring
@@ -1011,7 +998,7 @@ static void build_scan(ScanMode mode) {
         lv_obj_set_size(shutter, SHUTTER, SHUTTER);
         lv_obj_set_style_radius(shutter, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_ext_click_area(shutter, 8);
-        lv_obj_align(shutter, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + (H - BAR - PREV_VIEW_H - SHUTTER) / 2);
+        lv_obj_align(shutter, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + (H - BAR - PREV_H - SHUTTER) / 2);
         shutter_ring = lv_arc_create(shutter);
         lv_obj_remove_style_all(shutter_ring);
         lv_obj_remove_flag(shutter_ring, LV_OBJ_FLAG_CLICKABLE);
@@ -1056,7 +1043,7 @@ static void build_scan(ScanMode mode) {
         lv_obj_t *tip = text(hold_tip, "", &inter_17_semi, TEXT, LV_TEXT_ALIGN_CENTER);
         lv_obj_set_style_max_width(tip, CW, 0);   // tips are written to fit; this only keeps a slip on screen
         lv_obj_center(tip);
-        lv_obj_align(hold_tip, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H - 44);   // low, off the words a page fits between the corners
+        lv_obj_align(hold_tip, LV_ALIGN_TOP_MID, 0, BAR + PREV_H - 44);   // low, off the words a page fits between the corners
         lv_obj_add_flag(hold_tip, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(scan_msg, LV_OBJ_FLAG_HIDDEN);   // until a status
         lv_obj_add_flag(scan_sub, LV_OBJ_FLAG_HIDDEN);
@@ -1065,7 +1052,7 @@ static void build_scan(ScanMode mode) {
         pass_asked = false;
         scan_hints = text(scr, ms_scan ? "The wallet's QR\nfrom your wallet app" : "Transactions, addresses\nand multisig wallets",
                           &inter_15, TEXT_2, LV_TEXT_ALIGN_CENTER);
-        lv_obj_align(scan_hints, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + 16);
+        lv_obj_align(scan_hints, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + 16);
     }
 
     scan_bar = lv_bar_create(scr);
@@ -1758,9 +1745,6 @@ static bool edit_insert;
 // "Remove extra word": the list waits for a tap on the word to drop (only the
 // user can tell a heading or a passphrase line from a seed word).
 static bool page_picking_extra;
-#ifdef GOLDFISH_HALLER_FULL
-static bool page_haller_manual;
-#endif
 // The last word's checksum-fitting suggestion, and the slot it was worked out for (-1: none).
 static int page_suggest = -1, page_suggest_slot = -1;
 static lv_timer_t *suggest_timer;
@@ -1787,18 +1771,12 @@ static void page_flow_wipe() {
     page_averaged = false;
     if (band_buf) { secure_zero(band_buf, (size_t)band_rows * page_w * CAM_ZOOM); free(band_buf); }
     band_buf = nullptr;
-#ifdef GOLDFISH_HALLER_FULL
-    haller_full_wipe();
-    page_haller_manual = false;
-#endif
     if (page_still) { platform_camera_stop(); platform_camera_still_free(); }
     secure_zero(preview_buf, sizeof(preview_buf));   // Words found's copy of the photo
     page_still = nullptr;
     secure_zero(stored, sizeof(stored));
     store_used = 0;
-#ifndef GOLDFISH_HALLER_FULL
     word_reader_free();
-#endif
     secure_zero(&page, sizeof(page));
     secure_zero(cands, sizeof(cands));
     secure_zero(slots, sizeof(slots));
@@ -2246,33 +2224,19 @@ static lv_obj_t *word_box(lv_obj_t *scr, int i) {
         styled = true;
     }
     float xy[8], x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-#ifdef GOLDFISH_HALLER_FULL
-    const haller_result *hr = haller_full_result();
-    if (hr && cands[i].piece >= 0 && cands[i].piece < hr->count) {
-        const haller_word &word = hr->words[cands[i].piece];
-        for (int k = 0; k < 4; k++) {
-            xy[2 * k] = word.outline[k].x;
-            xy[2 * k + 1] = word.outline[k].y;
-        }
-    } else {
-        memset(xy, 0, sizeof xy);
-    }
-#else
     page_corners(&page, cands[i].piece, xy);
-#endif
     for (int k = 0; k < 4; k++) {
         x0 = fminf(x0, xy[2 * k]); x1 = fmaxf(x1, xy[2 * k]);
         y0 = fminf(y0, xy[2 * k + 1]); y1 = fmaxf(y1, xy[2 * k + 1]);
     }
-    int bx = (W - PREV_VIEW_W) / 2 + int(x0 * PREV_VIEW_W / page_w) - 1;
-    int by = int(y0 * PREV_VIEW_H / page_h) - 1;
+    int bx = int(x0 * PREV_W / page_w) - 1, by = int(y0 * PREV_H / page_h) - 1;
     lv_obj_t *o = lv_obj_create(scr);
     lv_obj_remove_style_all(o);
     lv_obj_add_style(o, &box_style, 0);
     if (page.words[cands[i].piece].guessed) lv_obj_add_style(o, &gap_style, 0);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(o, bx, BAR + by);
-    lv_obj_set_size(o, (W - PREV_VIEW_W) / 2 + int(x1 * PREV_VIEW_W / page_w) + 2 - bx, int(y1 * PREV_VIEW_H / page_h) + 2 - by);
+    lv_obj_set_size(o, int(x1 * PREV_W / page_w) + 2 - bx, int(y1 * PREV_H / page_h) + 2 - by);
     return o;
 }
 
@@ -2298,7 +2262,7 @@ bool ui_page_read() {
     lv_obj_remove_style_all(taken);
     lv_obj_remove_flag(taken, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(taken, 0, BAR);
-    lv_obj_set_size(taken, PREV_VIEW_W, PREV_VIEW_H);
+    lv_obj_set_size(taken, PREV_W, PREV_H);
     lv_obj_set_style_bg_color(taken, BG, 0);
     lv_obj_set_style_bg_opa(taken, LV_OPA_40, 0);
     lv_obj_set_style_border_color(taken, ACCENT, 0);
@@ -2356,17 +2320,11 @@ static void page_store(int piece, int sw) {
 }
 
 static void page_restore(int piece) {
-#ifdef GOLDFISH_HALLER_FULL
-    if (!haller_full_active() ||
-        haller_full_word_image(piece, page_strip_buf, WR_W, WR_H) != HALLER_OK)
-        memset(page_strip_buf, 230, sizeof page_strip_buf);
-#else
     const StoredStrip &st = stored[piece];
     for (int y = 0; y < WR_H; y++) {
         memcpy(page_strip_buf + y * WR_W, page_still + st.off + y * st.sw, st.sw);
         memset(page_strip_buf + y * WR_W + st.sw, st.sw ? st.med : 230, WR_W - st.sw);
     }
-#endif
 }
 
 // One band: from the highest word not cut yet down, every word that fits is
@@ -2532,16 +2490,6 @@ static void page_fail(const char *msg, const char *sub) {
 // Does the camera's frame look like written words? Only how many are found
 // counts; the page itself is found again from the still.
 static bool page_probe(const uint8_t *frame, int w, int h) {
-#ifdef GOLDFISH_HALLER_FULL
-    // The 3.5-inch target has no legacy page reader. Haller-2 Lite reads the
-    // captured still after the user takes the picture; it must not call the
-    // excluded legacy page finder on live camera frames.
-    (void)frame;
-    (void)w;
-    (void)h;
-    seed_miss = SEED_MISSED;
-    return false;
-#else
     // The QR scanner's buffers make room for the page finder's (the heap holds
     // one or the other); the next frame sets the scanner up again.
     qrscan_free();
@@ -2552,7 +2500,6 @@ static bool page_probe(const uint8_t *frame, int w, int h) {
     secure_zero(&page, sizeof(page));
     seed_miss = found > PAGE_CROWDED ? SEED_CROWDED : SEED_MISSED;
     return found >= PAGE_MIN_WORDS && found <= PAGE_CROWDED;
-#endif
 }
 
 // Out of memory: which step, and the largest block left (found by trying),
@@ -2576,103 +2523,7 @@ static void page_oom(const char *what) {
 // at a time (the user holds still until the camera is done), then, after
 // Words found, each word in two ticks: show its strip, then read it and add
 // it to the list (a word can take a second on the board).
-#ifdef GOLDFISH_HALLER_FULL
-static void haller_ui_progress(const haller_progress *p, void *) {
-    const char *stage = "Reading backup";
-    switch (p->stage) {
-        case HALLER_STAGE_LOAD: stage = "Loading Haller model"; break;
-        case HALLER_STAGE_FIND: stage = "Finding backup page"; break;
-        case HALLER_STAGE_CLOSER: stage = "Straightening page"; break;
-        case HALLER_STAGE_LINES: stage = "Finding word rows"; break;
-        case HALLER_STAGE_NUMBERS: stage = "Reading row numbers"; break;
-        case HALLER_STAGE_ORDER: stage = "Ordering words"; break;
-        case HALLER_STAGE_WORDS: stage = "Recognizing words"; break;
-        case HALLER_STAGE_REREAD: stage = "Checking uncertain words"; break;
-        case HALLER_STAGE_FINGERPRINT: stage = "Checking fingerprint"; break;
-        case HALLER_STAGE_CODE: stage = "Checking Word Check Code"; break;
-    }
-    char msg[56];
-    if (p->total > 0)
-        snprintf(msg, sizeof msg, "%s %d/%d", stage, p->done, p->total);
-    else
-        snprintf(msg, sizeof msg, "%s %d%%", stage, (int)(p->fraction * 100.0f));
-    scan_status("Reading backup", msg, AMBER);
-    lv_refr_now(nullptr);
-}
-#endif
-
 static void page_tick(lv_timer_t *t) {
-#ifdef GOLDFISH_HALLER_FULL
-    (void)t;
-    if (page_step != PAGE_FIND) return;
-    if (page_timer) { lv_timer_delete(page_timer); page_timer = nullptr; }
-    page_averaged = platform_camera_still_average();
-    const int camera_w = page_w, camera_h = page_h;
-    for (int y = 0; y < PREV_H; y++)
-        for (int x = 0; x < PREV_W; x++)
-            preview_buf[y * PREV_W + x] = page_still[(y * camera_h / PREV_H) * camera_w + x * camera_w / PREV_W];
-    page_w = PREV_W;
-    page_h = PREV_H;
-    lv_obj_invalidate(preview_img);
-    platform_camera_stop();
-    const int rc = haller_full_read(preview_buf, PREV_W, PREV_H, PREV_W,
-                                    page_still, page_room, haller_ui_progress, nullptr);
-    if (rc != HALLER_OK) {
-        ncands = 0;
-        page_err = "Haller-2 could not read this page";
-    } else {
-        const haller_result *hr = haller_full_result();
-        if (!hr || !hr->count || hr->count > PAGE_MAX_WORDS) {
-            ncands = 0;
-            if (hr && hr->failure == HALLER_FAILURE_CARD_CUT_OFF) page_err = "Card edge is outside the frame";
-            else if (hr && hr->failure == HALLER_FAILURE_WORDS_CUT_OFF) page_err = "Some words are cut off";
-            else if (hr && hr->failure == HALLER_FAILURE_TOO_SMALL) page_err = "Move closer to the backup";
-            else if (hr && hr->failure == HALLER_FAILURE_WRONG_COUNT) page_err = "Could not identify 12 or 24 words";
-            else page_err = "Haller-2 couldn't find a seed page";
-        } else {
-            ncands = hr->count;
-            page.n = ncands;
-            page.w = PREV_W;
-            page.h = PREV_H;
-            page.cos_a = 1.0f;
-            page.sin_a = 0.0f;
-            page_err = nullptr;
-            page_crowded = false;
-            page_step = PAGE_READ;
-            for (int i = 0; i < ncands; i++) {
-                const haller_word &word = hr->words[i];
-                int min_x = PREV_W, min_y = PREV_H, max_x = 0, max_y = 0;
-                for (int k = 0; k < 4; k++) {
-                    const int x = (int)(word.outline[k].x + 0.5f);
-                    const int y = (int)(word.outline[k].y + 0.5f);
-                    if (x < min_x) min_x = x;
-                    if (x > max_x) max_x = x;
-                    if (y < min_y) min_y = y;
-                    if (y > max_y) max_y = y;
-                }
-                if (min_x < 0) min_x = 0;
-                if (min_y < 0) min_y = 0;
-                if (max_x >= PREV_W) max_x = PREV_W - 1;
-                if (max_y >= PREV_H) max_y = PREV_H - 1;
-                PageWord &pw = page.words[i];
-                pw.u0 = min_x; pw.u1 = max_x; pw.v0 = min_y; pw.v1 = max_y;
-                pw.u_text = min_x; pw.column = 0;
-                pw.guessed = word.word == HALLER_NO_WORD || word.doubtful;
-                pw.unsure = word.doubtful;
-                pw.edge = pw.apart = false;
-                cands[i].word = (!pw.guessed && word.word < 2048) ? (int)word.word : -1;
-                cands[i].ok = cands[i].word >= 0;
-                cands[i].cut = false;
-                cands[i].piece = (uint8_t)i;
-                cands[i].y0 = min_y;
-                cands[i].y1 = max_y;
-            }
-        }
-    }
-    ui_goto(UI_PAGE_FOUND);
-    return;
-#else
-
     if (page_step == PAGE_FIND) {
         // dim light: more frames into the still, here and not in the tap that
         // took it (slow work there ate the next tap), under "Hold still"
@@ -2748,7 +2599,6 @@ static void page_tick(lv_timer_t *t) {
     word_reader_free();
     page_make_slots();
     ui_goto(UI_PAGE_REVIEW);
-#endif
 }
 
 // Back while reading, or Retake: stop, and take another picture.
@@ -2760,44 +2610,19 @@ static void page_reading_back_cb(lv_event_t *) {
 
 bool ui_page_found_read() {
     if (ui_current() != UI_PAGE_FOUND || !ncands || page_err) return false;
-#ifdef GOLDFISH_HALLER_FULL
-    const haller_result *hr = haller_full_result();
-    if (!hr || hr->count != ncands) return false;
-    nslots = ncands;
-    new_words = nslots <= 12 ? 12 : 24;
-    page_haller_manual = false;
-    page_suggest = page_suggest_slot = -1;
-    for (int i = 0; i < nslots; i++) {
-        const haller_word &w = hr->words[i];
-        const int best = w.word == HALLER_NO_WORD ? -1 : (int)w.word;
-        const int word = best >= 0 && !w.doubtful ? best : -1;
-        const int code_guess = hr->suggestion[i] == HALLER_NO_WORD ? -1 : (int)hr->suggestion[i];
-        const int guess = code_guess >= 0 ? code_guess :
-                          best >= 0 ? best : (w.candidates ? (int)w.candidate[0] : -1);
-        slots[i] = {int16_t(word), int8_t(i), false, int16_t(guess)};
-    }
-    ui_goto(UI_PAGE_REVIEW);
-    return true;
-#else
-    lv_obj_add_flag(preview_img, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(preview_img, LV_OBJ_FLAG_HIDDEN);   // the reader takes preview_buf; the fade still draws this screen
     if (!word_reader_init(preview_buf)) { page_oom("Reader"); return false; }
     page_cut = false;
     ui_goto(UI_PAGE_READING);
     return true;
-#endif
 }
 static void page_found_read_cb(lv_event_t *) { ui_page_found_read(); }
 
 // The photo as the preview showed it, each word found boxed (amber: a gap
 // where a word should be), so a bad picture is retaken before the slow part.
-
 static void build_page_found() {
     lv_obj_t *scr = screen();
-#ifdef GOLDFISH_HALLER_FULL
-    topbar(scr, page_err ? "Haller couldn't read" : ncands ? "Words found" : "No words found", page_reading_back_cb);
-#else
     topbar(scr, page_err ? "No picture" : ncands ? "Words found" : "No words found", page_reading_back_cb);
-#endif
     preview_image(scr);   // filled when the words were found
     for (int i = 0; i < ncands; i++) word_box(scr, i);
     lv_obj_t *msg = text(scr, "", &inter_13, ncands && !page_err ? TEXT_2 : AMBER, LV_TEXT_ALIGN_CENTER);
@@ -2806,13 +2631,9 @@ static void build_page_found() {
     else lv_label_set_text(msg, "Fill the view, words level");
     lv_obj_set_width(msg, CW);
     lv_label_set_long_mode(msg, LV_LABEL_LONG_DOT);
-    lv_obj_align(msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + 6);
+    lv_obj_align(msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + 6);
     if (ncands && !page_err) bottom_pair(btn_ghost(scr, "Retake", page_reading_back_cb, nullptr, TEXT),
-#ifdef GOLDFISH_HALLER_FULL
-                            btn_primary(scr, "Review words", page_found_read_cb));
-#else
                             btn_primary(scr, "Read", page_found_read_cb));
-#endif
     else place_bottom(btn_primary(scr, ICON_CAMERA "   Retake", page_reading_back_cb));
     show(scr);
 }
@@ -2824,7 +2645,6 @@ static void build_page_reading() {
     show(scr);
     if (page_timer) lv_timer_delete(page_timer);
     page_timer = lv_timer_create(page_tick, 10, nullptr);
-
 }
 
 // ---- the list
@@ -2848,14 +2668,6 @@ static bool page_checksum_ok() {
 
 static bool page_set_word(int idx) {
     if (idx < 0 || edit_slot < 0 || (edit_insert && nslots >= MAX_SLOTS)) return false;
-#ifdef GOLDFISH_HALLER_FULL
-    if (edit_insert) {
-        page_haller_manual = true;
-    } else if (slots[edit_slot].piece >= 0 && haller_full_active() &&
-               haller_full_confirm(slots[edit_slot].piece, idx) != HALLER_OK) {
-        page_haller_manual = true;
-    }
-#endif
     if (edit_insert && nslots < MAX_SLOTS) {
         memmove(&slots[edit_slot + 1], &slots[edit_slot], sizeof(Slot) * (nslots - edit_slot));
         slots[edit_slot] = {int16_t(idx), -1, true};
@@ -2888,9 +2700,6 @@ void ui_page_insert() { if (ui_current() == UI_PAGE_WORD && nslots < MAX_SLOTS) 
 void ui_page_add() { if (ui_current() == UI_PAGE_REVIEW && nslots < MAX_SLOTS) page_keyboard(nslots, true); }
 void ui_page_remove() {
     if (ui_current() != UI_PAGE_WORD) return;
-#ifdef GOLDFISH_HALLER_FULL
-    page_haller_manual = true;
-#endif
     memmove(&slots[open_slot], &slots[open_slot + 1], sizeof(Slot) * (nslots - open_slot - 1));
     secure_zero(&slots[--nslots], sizeof(Slot));
     page_suggest_slot = -1;
@@ -2908,9 +2717,6 @@ static void page_row_cb(lv_event_t *e) {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     if (!page_picking_extra) { ui_page_open(i); return; }
     page_picking_extra = false;
-#ifdef GOLDFISH_HALLER_FULL
-    page_haller_manual = true;
-#endif
     memmove(&slots[i], &slots[i + 1], sizeof(Slot) * (nslots - i - 1));
     secure_zero(&slots[--nslots], sizeof(Slot));
     page_suggest_slot = -1;
@@ -2988,17 +2794,6 @@ static int page_first_unknown() {
 }
 static void page_fix_cb(lv_event_t *) { ui_page_open(page_first_unknown()); }
 
-#ifdef GOLDFISH_HALLER_FULL
-static const char *haller_line_name(int line) {
-    switch (line) {
-        case HALLER_LINE_MATCH: return "match";
-        case HALLER_LINE_MISMATCH: return "MISMATCH";
-        case HALLER_LINE_UNREADABLE: return "unreadable";
-        default: return "absent";
-    }
-}
-#endif
-
 static void build_page_review() {
     lv_obj_t *scr = screen();
     topbar(scr, "Check words", page_back_cb);
@@ -3040,26 +2835,6 @@ static void build_page_review() {
         act = page_confirm_cb;
         sc = GREEN;
     }
-#ifdef GOLDFISH_HALLER_FULL
-    const haller_result *hr = haller_full_result();
-    if (!unknown && nslots == new_words && ready) {
-        if (page_haller_manual) {
-            snprintf(status, sizeof status, "Checksum valid · manual edits");
-            sc = AMBER;
-        } else if (hr && hr->fingerprint == HALLER_LINE_MATCH) {
-            snprintf(status, sizeof status, "Fingerprint verified");
-            sc = GREEN;
-        } else if (hr && (hr->fingerprint == HALLER_LINE_MISMATCH ||
-                              hr->check_code == HALLER_LINE_MISMATCH)) {
-            snprintf(status, sizeof status, hr->fingerprint == HALLER_LINE_MISMATCH ?
-                     "Checksum valid · fingerprint mismatch" : "Checksum valid · WCC mismatch");
-            sc = AMBER;
-        } else {
-            snprintf(status, sizeof status, "%d words · checksum valid", nslots);
-            sc = AMBER;
-        }
-    }
-#endif
     // the status in a tinted pill as wide as the list, centred over it
     lv_obj_t *pill = lv_obj_create(scr);
     lv_obj_remove_style_all(pill);
@@ -3071,28 +2846,8 @@ static void build_page_review() {
     lv_obj_center(text(pill, status, &inter_15, sc));
     lv_obj_align(pill, LV_ALIGN_TOP_MID, 0, BAR);
 
-#ifdef GOLDFISH_HALLER_FULL
-    char verification[112];
-    if (page_haller_manual) {
-        snprintf(verification, sizeof verification, "Manual edits: fingerprint and WCC need rechecking");
-    } else if (hr) {
-        snprintf(verification, sizeof verification, "Fingerprint %s %s · WCC %s %s",
-                 haller_line_name(hr->fingerprint), hr->fingerprint_text[0] ? hr->fingerprint_text : "",
-                 haller_line_name(hr->check_code), hr->check_code_text[0] ? hr->check_code_text : "");
-    } else {
-        snprintf(verification, sizeof verification, "Haller verification unavailable");
-    }
-    lv_obj_t *verify = text(scr, verification, &inter_13, page_haller_manual ? AMBER : TEXT_3, LV_TEXT_ALIGN_CENTER);
-    lv_obj_set_width(verify, CW);
-    lv_label_set_long_mode(verify, LV_LABEL_LONG_DOT);
-    lv_obj_align(verify, LV_ALIGN_TOP_MID, 0, BAR + 32);
-#endif
     // the words in a card, like the menus: rows with a rule between them
-#ifdef GOLDFISH_HALLER_FULL
-    lv_obj_t *list = page_review_list = scroll_area(scr, BAR + 56);
-#else
     lv_obj_t *list = page_review_list = scroll_area(scr, BAR + 38);
-#endif
     lv_obj_set_style_pad_bottom(list, M - 4, 0);   // scrolled to the end: a gap above the button
     int rows = nslots + (nslots < new_words);
     lv_obj_t *box = card(list, CW, rows * 36 + 2);
@@ -3129,20 +2884,6 @@ static bool page_last_allowed(int i) { return (page_last_ok[i >> 3] >> (i & 7)) 
 // word read for sure (or typed) gets no offer: then a misread sits elsewhere,
 // and a word that fits would turn one wrong word into a valid seed with two.
 static int page_last_suggestion(const Slot &sl) {
-#ifdef GOLDFISH_HALLER_FULL
-    if (page_haller_manual || !haller_full_active() || open_slot != new_words - 1 ||
-        nslots != new_words || sl.piece < 0 || sl.word >= 0)
-        return -1;
-    for (int i = 0; i < nslots - 1; i++) if (slots[i].word < 0) return -1;
-    haller_choice choices[4];
-    const int n = haller_full_choices(sl.piece, choices, 4);
-    if (n <= 0) return -1;
-    const bool clear_lead = n == 1 ||
-        (choices[0].probability >= 0.75f && choices[0].probability >= choices[1].probability * 2.0f);
-    const int word = clear_lead ? (int)choices[0].word : -1;
-    secure_zero(choices, sizeof choices);
-    return word;
-#else
     if (open_slot != new_words - 1 || nslots != new_words || sl.piece < 0 || sl.word >= 0) return -1;
     for (int i = 0; i < nslots - 1; i++) if (slots[i].word < 0) return -1;
     uint16_t idx[24], last[128];
@@ -3154,13 +2895,12 @@ static int page_last_suggestion(const Slot &sl) {
     secure_zero(last, sizeof(last));
     WordResult r;
     int w = -1;
-    if (word_reader_init(preview_buf)) {
+    if (word_reader_init(preview_buf)) {   // idle here: no screen shows it
         if (word_reader_read(page_strip_buf, page_last_allowed, &r)) w = r.word;
         word_reader_free();
     }
     secure_zero(page_last_ok, sizeof(page_last_ok));
     return w;
-#endif
 }
 
 // The re-read takes a moment on the board: done by a timer once the word's
@@ -3177,11 +2917,6 @@ static void page_suggest_tick(lv_timer_t *) {
 int ui_page_suggestion() { return ui_current() == UI_PAGE_WORD ? page_suggest : -1; }
 void ui_page_use_suggestion() {
     if (ui_current() != UI_PAGE_WORD || page_suggest < 0) return;
-#ifdef GOLDFISH_HALLER_FULL
-    if (slots[open_slot].piece >= 0 &&
-        haller_full_confirm(slots[open_slot].piece, page_suggest) != HALLER_OK)
-        page_haller_manual = true;
-#endif
     slots[open_slot].word = int16_t(page_suggest);
     slots[open_slot].typed = true;
     ui_goto(UI_PAGE_REVIEW);
@@ -3197,13 +2932,8 @@ int ui_page_guess() {
 void ui_page_use_guess() {
     int g = ui_page_guess();
     if (g < 0) return;
-#ifdef GOLDFISH_HALLER_FULL
-    if (slots[open_slot].piece >= 0 &&
-        haller_full_confirm(slots[open_slot].piece, g) != HALLER_OK)
-        page_haller_manual = true;
-#endif
     slots[open_slot].word = int16_t(g);
-    slots[open_slot].typed = true;
+    slots[open_slot].typed = true;   // the user's pick, like a typed word
     ui_goto(UI_PAGE_REVIEW);
 }
 static void page_guess_cb(lv_event_t *) { ui_page_use_guess(); }
@@ -4268,9 +3998,7 @@ static void build_psbt_signed() {
     lv_obj_add_event_cb(qc, qr_full_open_cb, LV_EVENT_CLICKED, nullptr);
     place_bottom(btn_primary(scr, "Done", signed_done_cb));
     show(scr);
-#ifndef GOLDFISH_HALLER_FULL
     if (word_reader_holds(preview_buf)) word_reader_free();   // anim_tick writes a part's text there
-#endif
     signed_long = ur_part_count(signed_len, FRAGMENT_LEN) > SIGNED_MAX_FRAMES;
     qr_size = signed_long ? 3 : 0;   // full screen opens on 3 px, or 6 px
     signed_checksum = ur_checksum(signed_buf, signed_len);
@@ -4862,9 +4590,7 @@ void ui_goto(UiScreen s) {
         case UI_MULTISIG_OPTIONS: build_multisig_options(); break;
         case UI_MULTISIG_KEY: build_multisig_key(); break;
         case UI_PAGE_FOUND: build_page_found(); break;
-#ifndef GOLDFISH_HALLER_FULL
         case UI_PAGE_READING: build_page_reading(); break;
-#endif
         case UI_PAGE_REVIEW: build_page_review(); break;
         case UI_PAGE_WORD: build_page_word(); break;
         case UI_UPDATE: build_update(); break;

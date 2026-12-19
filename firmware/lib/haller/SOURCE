@@ -1,6 +1,4 @@
-Source: https://github.com/haller-project/goldfish/tree/09395f584c85d231e34176482d37d819b9e347ba/firmware/lib/haller/native
-Originally from https://github.com/haller-project/seedsigner-haller
-Branch: haller-2-lite
-Upstream native tree: ca638f95a5a753ff2902850a3777fb433a68a2e9
-Only the reader, crop/CTC functions and their dependencies are copied to src/.
-The source files are unmodified; library.json selects the RP2350 build flags.
+repository https://github.com/haller-project/seedsigner-haller
+branch haller-2-lite
+path src/seedsigner/helpers/haller/native
+tree f55836ab56daa54cbe7c95abe2150503dfa21d3e

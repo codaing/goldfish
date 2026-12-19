@@ -1,8 +1,12 @@
 {
   "name": "haller",
-  "version": "2.0.0",
+  "version": "0.0.0",
+  "description": "Haller-2 lite: int8 networks of the Haller handwritten-seed reader (vendored from https://github.com/haller-project/seedsigner-haller, branch haller-2-lite; see SOURCE). Only the int8 networks are built for the board so far; the rest of the engine is vendored for the port to come.",
   "license": "MIT",
   "build": {
-    "flags": ["-O2", "-ffp-contract=off", "-DHW_LEAN_WORD", "-DHW8_GROUP=2", "-ffunction-sections", "-fdata-sections"]
+    "srcDir": "native/int8",
+    "includeDir": "native/int8",
+    "srcFilter": ["+<hw8.c>"],
+    "flags": ["-O2", "-ffp-contract=off", "-DHW8_GROUP=2"]
   }
 }

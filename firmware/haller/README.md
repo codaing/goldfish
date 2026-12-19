@@ -1,74 +1,110 @@
-# Experimental Haller-2 Lite fallback
+# Haller-2 lite on Goldfish (experimental)
 
-Pizza Bitcoiner's [Haller-2](https://github.com/haller-project/haller) is a
-handwriting recognizer for SeedSigner. This branch ports its actual word
-recognizer from the [experimental RP2350 port](https://github.com/haller-project/goldfish/tree/09395f584c85d231e34176482d37d819b9e347ba)
-into Goldfish's normal Scan seed flow. The upstream detector, model and
-sources are MIT licensed (see LICENSE, NOTICE.md and ../lib/haller/LICENSE.md).
+[Haller](https://github.com/haller-project/haller) reads handwritten BIP39 seed words from a picture taken by the
+camera of a signing device: it finds the words on the page, reads them, and can check the result against a
+fingerprint or a Word Check Code written on the same page. Haller-2 is its current model. Goldfish already reads
+handwritten words with its own word reader; this folder and `lib/haller/` are an experiment to see whether Haller-2
+can run on the Goldfish board (Waveshare RP2350-Touch-LCD-2: RP2350A, 520 KB of SRAM, no PSRAM, 16 MB of flash).
 
-## What runs on the signer
+"Haller-2 lite" is Haller-2 with 8-bit integer networks and memory-saving options in the engine, so that it fits
+in the memory a microcontroller can spare. Nothing here is used by the signer firmware: the Goldfish word reader is
+unchanged and the signer builds to the same binary as before. It is proposed to the Goldfish project as a
+draft pull request; nothing is merged.
 
-Goldfish still finds and orders words on the camera image and attempts its
-existing recognizer first. When its score lead is too small, the same strip
-is processed by Haller-2 Lite (local background subtraction, ruled-line
-removal, word cropping and ink normalization), the upstream 8-bit reader
-with its released weights, and Haller's CTC dictionary decoder with its
-number/space grammar and four-letter abbreviations. A result is offered only
-with a raw score lead of at least 7 and at least two surviving candidates;
-otherwise the original uncertain suggestion remains. Scores are never
-combined across models. Haller's threshold is experimental, not a measured
-confidence probability for the Goldfish camera.
+## Status
 
-The word model is loaded from flash, the existing 53.5 KB heap workspace
-and 29 KB loan are reused sequentially. The normalized input is capped at
-176 pixels wide instead of Haller's 256; both working buffers are wiped after
-Haller runs. The two RP2350 cores use Goldfish's existing parallel hook.
-The BIP39 checksum and existing manual word-by-word review are unchanged.
-No network, USB data, logging, saved photos or secret-dependent persistent
-storage is added. The firmware build does not download weights.
+Not yet run on a real board. Where each statement comes from:
 
-The Haller learned **page detector**, layout/search, fingerprint and Word
-Check Code are not integrated. The upstream RP2350 experiment estimates
-that those components require substantial additional RAM; it is not yet a
-complete signer port. A bad Goldfish crop still limits recognition.
+- **Same bits on the computer and on a Cortex-M33** (tested here, `haller/selftest/`): the 8-bit detector and
+  reader give the same output bits on a computer and on an emulated Cortex-M33 (QEMU, machine `mps2-an505`, with the
+  memory map of the RP2350), on one core and with the work split in two halves as the two cores of the board would
+  do. The self test feeds pseudo-random pictures and strips: it shows that the bits match, not how well Haller reads.
+  The detector takes the picture one row at a time from a callback, as a camera would deliver it, and holds only its
+  own work area (about 61 KB at the board's picture size).
+- **Accuracy** (measured on my test sets with the desktop build of the same engine; these results are not
+  published yet): the memory-saving options give the same readings, page for page, as the engine without them. The
+  8-bit networks and the board's smaller picture keep the number of seeds read exactly within about 1 % of the full
+  engine, and no wrong seed was ever marked "Verified" (Verified: the words agree with the fingerprint or the Word
+  Check Code written on the page). The evaluation of the full Haller-2 engine is published with the
+  [haller-2 release](https://github.com/haller-project/haller/releases/tag/haller-2) (`EVALUATION.md`).
+- **Time to read a page**: an estimate from the emulator (instruction counts and the cycle costs of the
+  Cortex-M33): about 11 to 15 s for a 24-word page on both cores at 150 MHz. Not measured on the board.
+- **Memory**: also an estimate, from reading the Goldfish sources. About 218 KB could be reused during a reading
+  without any change to Goldfish (the camera frame, the preview buffer and the free heap). The engine needs 84 KB of
+  working memory, a cache of 48 to 64 KB, and about 108 KB for the word search on a typical page, more on crowded
+  pages. Gathering a few buffers that are idle during a reading into one block would be enough for about 90 % of
+  the pages of my test sets; the rest needs a mode of the engine that stops cleanly and lets the user type the
+  words, which is not written yet.
+- **Not done yet**: the rest of the engine (layout, decoding, search) built for the board; the reading screen and
+  the camera flow; any change to the signer firmware; tests on a real board.
 
-## Build and reproduce
+## Layout
 
-Both board firmware targets and the desktop/browser simulators enable the
-fallback. Native legacy unit tests retain the existing bit-exact model;
-`pio test -e test_haller` tests the new fallback with the real Haller model.
+All paths are relative to `firmware/`.
 
-`reader.bin` is the reader-only part of the upstream two-output-group board
-blob, SHA-256 `aa185adcf5e4de7fae9b87bb75b5e41f09b818584c0032e69d8dd37281fe03ae`.
-It is checked every build by `embed_weights.py`, which also generates a
-level-ordered dictionary trie from Goldfish's BIP39 table. To reproduce it
-using Python with NumPy:
+| Path | What it is |
+|---|---|
+| `lib/haller/native/` | the Haller engine, copied unchanged from [seedsigner-haller](https://github.com/haller-project/seedsigner-haller), branch `haller-2-lite` (`lib/haller/SOURCE`) |
+| `lib/haller/library.json` | PlatformIO library: only the 8-bit networks (`native/int8/hw8.c`) are built for now |
+| `haller/vendor.sh` | makes the copy and records the git tree id of the copied directory |
+| `haller/weights.py` | downloads, checks and converts the weights (below) |
+| `haller/pio_weights.py` | PlatformIO pre-build script of the env `haller_selftest`: makes the weights at build time |
+| `haller/selftest/` | self test of the networks, shared by the computer, QEMU and board builds; `expected.txt` holds its hashes |
+| `src/haller_selftest/`, env `haller_selftest` | the self test as a board program |
+| `haller/tests/` | tests run on a computer |
+| `haller/comparison/` | a script that runs Goldfish's word reader and Haller-2 lite on the same pictures ([README](comparison/README.md)) |
 
-1. Download `haller-2.bin` from the [Haller-2 release](https://github.com/haller-project/haller/releases/tag/haller-2).
-2. Run `python haller/regenerate_weights.py /path/to/haller-2.bin` from firmware/.
-   The script verifies both upstream hashes and the reader-only output hash.
+**Why a copy and not a submodule or a subtree**: Goldfish builds with PlatformIO from its own tree, and the engine
+lives in a subdirectory of a much larger repository (a fork of SeedSigner). A plain copy keeps the firmware build
+self-contained. `haller/vendor.sh` records the git tree id of the copied directory. A tree id depends only on the
+files, so `git rev-parse <commit>:src/seedsigner/helpers/haller/native` in seedsigner-haller gives the same id for
+the commit the copy comes from, and `haller/tests/test_vendored.py` fails if a vendored file is edited here. Changes
+to the engine are made in seedsigner-haller and copied again, never edited in place.
 
-## Local measurements
+## Weights
 
-The native test harness (not running on a physical camera or RP2350) used
-250 synthetic lowercase word strips, 50 fixed random dictionary words in
-each of Caveat, Dancing Script, Indie Flower, Pacifico and Shadows Into
-Light. Results: original reader offered 219 correct words, one incorrect
-word; with the Haller fallback it offered 234 correct words, one incorrect
-word (87.6% → 93.6% correct offered). Top guesses were right for 243 and 247
-respectively. Fonts may overlap training data, so these are not independent
-real handwriting accuracy figures. The public 24-word sample shrunk to
-480 pixels improved from 22 to 23 correct offered readings, and the two
-other public sample pages kept their correct offered counts (12 each).
-The tests cover the recovery of the previously missed word, a restricted
-dictionary, a blank strip, insufficient workspace and scratch-buffer wipes.
+No weights are committed. `haller/weights.py` downloads `haller-2.bin` and `SHA256SUMS` from the
+[haller-2 release](https://github.com/haller-project/haller/releases/tag/haller-2), checks `SHA256SUMS` against a
+hash written in the script and the weights against `SHA256SUMS`, then converts them with the vendored
+`lib/haller/native/int8/hw8_ref.py`: 8-bit packing (`w8 = clip(round_half_even(w16 / 16), ±127)`), then the 16-bit
+pairs read by the board's kernels. Both results are checked against hashes written in the script. Output:
+`.pio/haller/`.
 
-To repeat the synthetic comparison, supply the five Google Fonts files
-listed (with SHA-256 hashes) in `benchmark.py` and run
-`python haller/benchmark.py /path/to/fonts` from firmware/ (Pillow and a C/C++ compiler).
-Fonts are not redistributed here.
+## Build and test
 
-These results do not establish parity with SeedSigner on real photos. The
-fallback may take longer when many words are uncertain. Physical hardware
-testing and a larger held-out set of real photos are needed, especially
-for the 3.5-inch camera. Use only public/dummy test words during evaluation.
+All commands run from `firmware/`.
+
+On a computer (C compiler, `make`, `git`, Python 3 with numpy and pytest; the tests download the weights
+themselves):
+
+```bash
+python -m pytest haller/tests                   # weights checks, self test, vendored copy unchanged
+```
+
+On an emulated Cortex-M33 (Arm GNU Toolchain `arm-none-eabi-gcc` with newlib-nano and rdimon, `make`,
+`qemu-system-arm`):
+
+```bash
+python haller/weights.py                        # weights into .pio/haller
+haller/selftest/run_qemu.sh                     # builds, runs under QEMU, compares with expected.txt
+```
+
+On the board:
+
+```bash
+pio run -e haller_selftest                      # makes the weights, builds the test program
+```
+
+This replaces the signer on the board until you flash the signer again. Hold BOOT while plugging the board in, copy
+`.pio/build/haller_selftest/firmware.uf2` to the drive that appears, and open the USB serial port: the program runs
+the networks on one core, then on both, and prints the hash lines of `haller/selftest/expected.txt` with the work
+size and the time of each step. The same hashes as `expected.txt` mean that the board computes the same bits as
+the computer. To go back to the signer, build it with `pio run` and copy `.pio/build/rp2350_touch_lcd_2/firmware.uf2`
+the same way.
+
+## Licenses
+
+Goldfish is MIT licensed (`LICENSE`, Alby Inc.). The Haller engine in `lib/haller/native` is MIT licensed
+(`lib/haller/LICENSE.md`, the license of the repository it is copied from); the correctly rounded math functions
+in it come from CORE-MATH (MIT, notices in their files). The Haller-2 weights are published under the MIT license
+with the haller-2 release. The self test and the scripts of this folder are MIT licensed, as the rest of Goldfish.
