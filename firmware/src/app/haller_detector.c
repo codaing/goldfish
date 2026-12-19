@@ -238,7 +238,10 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
         add_extent(&e, d, (double)xmin, (double)ymin);
         add_extent(&e, d, (double)(xmax + 1), (double)(ymax + 1));
     }
-    if (e.points < 4 * ctx->s->min_group_words) return false;
+    // A card detection is itself a useful page ROI. If the page is small
+    // in the camera view, zoom into that Haller card before requiring enough
+    // word boxes to define the region.
+    if (e.points < 4 * ctx->s->min_group_words && !d->cards) return false;
 
     if (d->reassigned) {
         for (int i = 0; i < d->numbers.n; i++) {
