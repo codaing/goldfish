@@ -71,7 +71,7 @@ for src in "${HALLER_SOURCES[@]}"; do
 done
 
 WEIGHT_FILE="$(cd "$WEIGHTS" && pwd)/haller-2-board.bin"
-WEIGHT_DEFINE="-DHW8_WEIGHTS_FILE=\"$WEIGHT_FILE\"
+WEIGHT_DEFINE="-DHW8_WEIGHTS_FILE=\"$WEIGHT_FILE\""
 g++ -c -x assembler-with-cpp "$WEIGHT_DEFINE" \
     "$FW/src/haller/weights.S" -o "$OBJ/hw8_weights.o"
 
