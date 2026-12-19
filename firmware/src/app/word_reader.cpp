@@ -635,11 +635,9 @@ bool word_reader_read(const uint8_t *strip, bool (*allowed)(int), WordResult *ou
     out->margin = 0;
     if (!buf_a) return false;
 #ifdef HW8_WORD_READER
-    // Haller is the primary board reader. If it cannot produce a confident
-    // BIP39 word (or its workspace does not fit), fall back to Goldfish's model.
-    if (word_reader_haller_read(strip, allowed, out)) return true;
-    out->word = -1;
-    out->margin = 0;
+    // When Haller fits, trust its confidence decision. Do not let a second
+    // model turn an uncertain Haller crop into a confidently wrong seed word.
+    if (word_reader_haller_available()) return word_reader_haller_read(strip, allowed, out);
 #endif
     float *logp = (float *)buf_b;   // free once the network is done with it (see word_reader_logp)
     static_assert(sizeof(float) * WR_T * WR_C <= sizeof(int16_t) * BUF_B, "logp doesn't fit in buf_b");
