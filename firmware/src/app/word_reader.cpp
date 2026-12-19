@@ -32,7 +32,9 @@ static_assert(WM_H == WR_H && WM_W == WR_W && WM_T == WR_T && WM_C == WR_C, "wor
 #define LAYER(c, h, w) ((c) * PLANE(h, w) + STRIDE(w) + PAD)   // c channels and the closing zeros
 #define STEPS(c) ((c) * STRIDE(WR_T) + PAD)                     // the same from b4 on
 #define BUF_A LAYER(WM_B2_CO, 8, 48)
-#define BUF_B LAYER(WM_B1_CO, 16, 96)
+// Haller's int8 reader workspace is slightly larger than the legacy network's
+// second activation buffer. 56 KiB still fits the board's existing 60 KiB heap block.
+#define BUF_B (28 * 1024)
 static_assert(BUF_A >= LAYER(1, 32, 192) && BUF_A >= STEPS(WM_B4_CO) && BUF_B >= LAYER(WM_B3_CO, 4, 48),
               "buffers too small");
 static_assert(sizeof(int16_t) * BUF_A <= WR_LEND_BYTES, "WR_LEND_BYTES too small");

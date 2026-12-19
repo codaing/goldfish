@@ -30,7 +30,7 @@ struct WordResult {
     float margin;   // its score lead over the next best word
 };
 
-// The network's buffers: 53.5 KB from the heap, and 29 KB more, from the heap
+// The network's buffers: 56 KB from the heap, and 29 KB more, from the heap
 // too or, with lend, WR_LEND_BYTES of the caller's idle memory (4-byte aligned,
 // wiped, not freed, by word_reader_free): the board's heap can't hold both.
 #define WR_LEND_BYTES (29 * 1024)
