@@ -2,7 +2,7 @@
    (HALLER_MODEL_FILE, haller-2.bin of the haller-2 release) and its 8-bit networks for this build (HW8_WEIGHTS_FILE),
    both made and checked by haller/weights.py at build time (haller/pio_weights.py). */
 #ifdef __EMSCRIPTEN__
-    .section .rodata.haller_weights,""
+    .section .rodata.haller_weights,"",@
 #else
     .section .rodata.haller_weights,"a",%progbits
 #endif
