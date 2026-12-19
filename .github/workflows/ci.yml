@@ -50,6 +50,22 @@ jobs:
         run: pio test -e test
       - name: Build native Haller camera diagnostics
         run: bash handwriting/build.sh
+      - name: Run native Haller detector on printed camera fixture
+        working-directory: firmware/handwriting
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+          result = subprocess.run(
+              ["out/board_cli", "../src/sim/samples/printed_seed_12.png", "0", "0", "0", "0"],
+              check=True, capture_output=True, text=True,
+          )
+          report = json.loads(result.stdout.splitlines()[0])
+          count = len(report["words"])
+          print(f"native full-frame Haller detections: {count}")
+          if count != 12:
+              raise SystemExit(f"expected 12 Haller word regions, got {count}")
+          PY
       - name: Haller-2 Lite word-reader adapter smoke test
         run: pio test -e test_haller
       - name: Haller-2 Lite weights and vendor tests
