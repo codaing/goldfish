@@ -2495,27 +2495,19 @@ static bool page_probe(const uint8_t *frame, int w, int h) {
     seed_miss = SEED_MISSED;
     if (!frame || w < 8 || h < 8) return false;
 
-    uint32_t hist[256] = {};
     const int step = w * h > 50000 ? 2 : 1;
-    int samples = 0;
-    for (int y = 0; y < h; y += step)
-        for (int x = 0; x < w; x += step) hist[frame[y * w + x]]++, samples++;
-
-    int seen = 0, paper = 0;
-    for (; paper < 255 && (seen += hist[paper]) <= samples / 2; paper++) {}
-    int contrast = 0, lo = 255, hi = 0;
+    int lo = 255, hi = 0;
     for (int y = 0; y < h; y += step)
         for (int x = 0; x < w; x += step) {
             const int v = frame[y * w + x];
-            const int d = v > paper ? v - paper : paper - v;
-            if (d > 12) contrast++;
             if (v < lo) lo = v;
             if (v > hi) hi = v;
         }
 
-    // A quick preview-only prefilter. The page can be small in the view, so
-    // don't require a minimum ink count here; Haller decides after capture.
-    return hi - lo >= 24 && contrast <= samples * 2 / 3;
+    // Only reject a truly flat frame here. The page may occupy a small part
+    // of the view, so Haller—not a preview contrast heuristic—decides if it
+    // contains words after the still is taken.
+    return hi - lo >= 24;
 }
 
 // Out of memory: which step, and the largest block left (found by trying),
