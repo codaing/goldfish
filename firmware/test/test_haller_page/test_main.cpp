@@ -62,3 +62,10 @@ static void test_detect_printed_seed_camera_frame() {
     TEST_ASSERT_EQUAL(12, found);
     TEST_ASSERT_EQUAL(0, guessed);
 }
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_detect_printed_seed_image);
+    RUN_TEST(test_detect_printed_seed_camera_frame);
+    return UNITY_END();
+}
