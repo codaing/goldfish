@@ -401,7 +401,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     const int copy_base = ctx->nboxes;
     hw_cols columns = {0};
     const int column_status = hw_word_columns(ctx, &d->words, &columns);
-    const bool mapped = columns.col && columns.n > 0 && !ctx->search.failed;
+    const bool mapped = columns.col && columns.n > 0;
     int32_t flat[HW_BOX_CAPACITY];
     uint8_t column_of[HW_BOX_CAPACITY] = {0};
     int count = 0, ncols = mapped ? columns.n : 1;
