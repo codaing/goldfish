@@ -400,7 +400,10 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     page->n = count;
     for (int k = 0; k < count; k++) {
         const int idx = order ? order[k] : k;
-        if (!box_quad_photo(ctx, d, flat[idx], q)) { HDBG("HALLER boxes quad failed idx=%d\\n", idx); return false; }
+        if (idx < 0 || idx >= count) { HDBG("HALLER boxes second order idx=%d count=%d at=%d\\n", idx, count, k); return false; }
+        if (!box_quad_photo(ctx, d, flat[idx], q)) { HDBG("HALLER boxes second quad failed idx=%d\\n", idx); return false; }
+        if (k < 2) HDBG("HALLER boxes quad[%d] id=%d: %.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f\\n",
+                         k, flat[idx], q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
         double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
         for (int j = 0; j < 4; j++) {
             const double x = q[2 * j], y = q[2 * j + 1];
@@ -410,7 +413,11 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
             if (v < v0) v0 = v;
             if (v > v1) v1 = v;
         }
-        if (u1 <= u0 || v1 <= v0) return false;
+        if (u1 <= u0 || v1 <= v0) {
+            HDBG("HALLER boxes invalid bounds idx=%d u=%.1f..%.1f v=%.1f..%.1f q=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f\\n",
+                 idx, u0, u1, v0, v1, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
+            return false;
+        }
         PageWord *p = &page->words[k];
         memset(p, 0, sizeof(*p));
         p->u0 = (float)u0;
