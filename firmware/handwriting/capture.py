@@ -274,10 +274,22 @@ def issues(ser, args, key):
                 name += "b"
             for kind in ("still", "zoom"):
                 shot[kind].save(os.path.join(d, f"{name}_{kind}.png"))
-            words = board_read(os.path.join(d, f"{name}_zoom.png"))
-            counts = draw_issue(shot["zoom"], words, seed, os.path.join(d, f"{name}_boxes.png"))
+
+            # The production detector sees the original 240x180 still, not
+            # the later 2x optical zoom used to cut individual word strips.
+            # Analyze both independently so a good zoom result cannot hide a
+            # failure at the actual full-frame detection resolution.
+            preview_words = board_read(os.path.join(d, f"{name}_still.png"))
+            preview_counts = draw_issue(shot["still"], preview_words, seed,
+                                        os.path.join(d, f"{name}_still_boxes.png"))
+            zoom_words = board_read(os.path.join(d, f"{name}_zoom.png"))
+            zoom_counts = draw_issue(shot["zoom"], zoom_words, seed, os.path.join(d, f"{name}_boxes.png"))
             score = sharpness(shot["zoom"])
-            entry = {"file": f"{name}_zoom.png", "card": card, "note": note, "slots": len(words), **counts,
+            entry = {"file": f"{name}_still.png", "zoom_file": f"{name}_zoom.png",
+                     "card": card, "note": note,
+                     "slots": len(preview_words), "read": preview_counts["read"],
+                     "preview_slots": len(preview_words), "preview_read": preview_counts["read"],
+                     "zoom_slots": len(zoom_words), "zoom_read": zoom_counts["read"],
                      "exp": shot.get("exp"), "gain": shot.get("gain"), "moved": round(moved(shot), 1),
                      "focus": code, "sharpness": round(score, 1)}
             if seed:
@@ -285,7 +297,8 @@ def issues(ser, args, key):
             with open(log, "a") as f:
                 f.write(json.dumps(entry) + "\n")
             scores.append((code, score))
-            print(f"  {name}: {len(words)} boxes, {counts['read']} read, sharpness {score:.1f}" +
+            print(f"  {name}: full-frame {len(preview_words)} boxes/{preview_counts['read']} read; "
+                  f"2x zoom {len(zoom_words)} boxes/{zoom_counts['read']} read; sharpness {score:.1f}" +
                   (", MOVED" if moved(shot) > 15 else ""))
         if scores and codes[0] is not None:
             best = max(scores, key=lambda row: row[1])
