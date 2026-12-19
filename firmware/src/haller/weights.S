@@ -1,6 +1,6 @@
 /* Shared Haller-2 Lite weights, stored in flash and opened in place. */
 #if defined(__EMSCRIPTEN__)
-.section .rodata.hw8_weights,"",@progbits
+.section .rodata.hw8_weights,""
 #else
 .section .rodata.hw8_weights,"a",%progbits
 #endif
