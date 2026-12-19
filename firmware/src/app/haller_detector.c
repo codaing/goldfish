@@ -379,13 +379,14 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     for (int c = 0; c < columns.n; c++)
         for (int j = 0; j < columns.col[c].n && n < HW_BOX_CAPACITY; j++)
             flat[n++] = columns.col[c].id[j];
-    if (n != count) return false;
+    if (n != count) { HDBG("HALLER boxes flat count=%d expected=%d\\n", n, count); return false; }
     const int32_t *order = orders.order && orders.n ? orders.order[0] : NULL;
 
     double dx_sum = 0, dy_sum = 0, q[8];
     for (int k = 0; k < count; k++) {
         const int idx = order ? order[k] : k;
-        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) return false;
+        if (idx < 0 || idx >= count) { HDBG("HALLER boxes first order idx=%d count=%d at=%d\\n", idx, count, k); return false; }
+        if (!box_quad_photo(ctx, d, flat[idx], q)) { HDBG("HALLER boxes first quad failed idx=%d\\n", idx); return false; }
         const double dx = (q[2] - q[0]) + (q[4] - q[6]);
         const double dy = (q[3] - q[1]) + (q[5] - q[7]);
         const double len = sqrt(dx * dx + dy * dy);
