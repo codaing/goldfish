@@ -64,7 +64,7 @@ static int median_gray(const uint8_t *p, int w, int h, int stride) {
     size_t target = n / 2, seen = 0;
     for (int v = 0; v < 256; v++) {
         seen += hist[v];
-        if (seen > target) return 255 - v;
+        if (seen > target) return v;
     }
     return 0;
 }
@@ -122,7 +122,7 @@ static int detector_rows(void *arg, int pass, int y, int n, uint8_t *dst) {
             const uint64_t top = (uint64_t)a[x0] * (65536 - fx) + (uint64_t)a[x1] * fx;
             const uint64_t bot = (uint64_t)b[x0] * (65536 - fx) + (uint64_t)b[x1] * fx;
             const uint64_t value = (top * (65536 - fy) + bot * fy + (1ull << 31)) >> 32;
-            row[r->ox + x] = (uint8_t)(255 - value);
+            row[r->ox + x] = (uint8_t)value;
         }
     }
     return 0;
