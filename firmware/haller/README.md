@@ -37,7 +37,7 @@ The int8 detector and reader self-test has now been run on a physical Waveshare 
   pages. Gathering a few buffers that are idle during a reading into one block would be enough for about 90 % of
   the pages of my test sets; the rest needs a mode of the engine that stops cleanly and lets the user type the
   words, which is not written yet.
-- **Still not done**: Haller's own page detector, layout, page-level search and fingerprint/Word Check Code flow are not used by Goldfish. Goldfish continues to find and crop the page's words, then Haller-2 Lite reads each crop. Camera handwriting accuracy and the fallback threshold still need validation on public/synthetic page fixtures and on-device camera captures.
+- **Still not done**: Haller's fingerprint and Word Check Code reading/verification flows are not enabled in Goldfish. The Haller detector and layout engine now find and order the words; Goldfish still owns word review, BIP39 validation and seed construction. Camera handwriting accuracy and the bounded-memory layout path still need validation on on-device captures.
 
 ## Layout
 
@@ -46,7 +46,7 @@ All paths are relative to `firmware/`.
 | Path | What it is |
 |---|---|
 | `lib/haller/native/` | the Haller engine, copied unchanged from [seedsigner-haller](https://github.com/haller-project/seedsigner-haller), branch `haller-2-lite` (`lib/haller/SOURCE`) |
-| `lib/haller/library.json` | PlatformIO library: the 8-bit networks (`native/int8/hw8.c`) used by the signer and self-test |
+| `lib/haller/library.json` | PlatformIO library: the Haller page/layout engine and the 8-bit networks (`native/int8/hw8.c`) |
 | `haller/vendor.sh` | makes the copy and records the git tree id of the copied directory |
 | `haller/weights.py` | downloads, checks and converts the weights (below) |
 | `haller/pio_weights.py` | PlatformIO pre-build script of the env `haller_selftest`: makes the weights at build time |

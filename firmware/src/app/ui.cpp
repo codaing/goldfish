@@ -2278,7 +2278,7 @@ bool ui_page_read() {
 
 // The words on the page, as candidates to read. False if there are none.
 static bool page_find_words() {
-    if (page_find(page_still, page_w, page_h, &page)) {
+    if (page_find_with_workspace(preview_buf, PREV_W, PREV_H, page_still, page_room, &page)) {
         // Rows the page reader only guessed (a gap in a column) count only if
         // words are missing: a complete page gets no extra "?" rows.
         // Unsure pieces (often strays) are read but not counted.
@@ -2487,19 +2487,28 @@ static void page_fail(const char *msg, const char *sub) {
     scan_status(msg, sub, AMBER);
 }
 
-// Does the camera's frame look like written words? Only how many are found
-// counts; the page itself is found again from the still.
+// A cheap preview prefilter only: the still is passed through Haller's full-frame
+// detector and layout engine after capture. Do not run rectangle detection on the preview.
 static bool page_probe(const uint8_t *frame, int w, int h) {
-    // The QR scanner's buffers make room for the page finder's (the heap holds
-    // one or the other); the next frame sets the scanner up again.
     qrscan_free();
     qr_w = qr_h = 0;
-    bool ok = page_find(frame, w, h, &page);
-    int found = 0;
-    for (int i = 0; ok && i < page.n; i++) found += !page.words[i].guessed && !page.words[i].unsure;
-    secure_zero(&page, sizeof(page));
-    seed_miss = found > PAGE_CROWDED ? SEED_CROWDED : SEED_MISSED;
-    return found >= PAGE_MIN_WORDS && found <= PAGE_CROWDED;
+    seed_miss = SEED_MISSED;
+    if (!frame || w < 8 || h < 8) return false;
+
+    uint32_t hist[256] = {};
+    const int step = w * h > 50000 ? 2 : 1;
+    int samples = 0;
+    for (int y = 0; y < h; y += step)
+        for (int x = 0; x < w; x += step) hist[frame[y * w + x]]++, samples++;
+
+    int seen = 0, paper = 0;
+    for (; paper < 255 && (seen += hist[paper]) <= samples / 2; paper++) {}
+    const int threshold = paper > 18 ? paper - 18 : 0;
+    int ink = 0;
+    for (int y = 0; y < h; y += step)
+        for (int x = 0; x < w; x += step) ink += frame[y * w + x] < threshold;
+
+    return ink >= samples / 300 && ink <= samples / 3;
 }
 
 // Out of memory: which step, and the largest block left (found by trying),
