@@ -1,6 +1,8 @@
-// The native camera-analysis tools run the same Haller pipeline serially.
-// Firmware and simulator builds replace this with their platform scheduler.
+// Native camera-analysis tools run Haller's two inference jobs serially.
+// This must execute BOTH jobs: the firmware scheduler runs them concurrently,
+// but dropping the second job leaves half of each detector/reader pass undone.
 void platform_parallel(void (*fn)(void *), void *a, void *b) {
-    (void)b;
-    if (fn) fn(a);
+    if (!fn) return;
+    fn(a);
+    if (b) fn(b);
 }
