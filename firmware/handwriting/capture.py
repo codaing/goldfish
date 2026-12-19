@@ -181,7 +181,11 @@ def board_read(path):
     )]
     sources += glob.glob(os.path.join(fw, "lib", "haller", "native", "*.c"))
     sources += glob.glob(os.path.join(fw, "lib", "haller", "native", "int8", "*.c"))
-    sources += [os.path.join(fw, "src", "haller", "weights.S")]
+    sources += [
+        os.path.join(fw, "src", "haller", "weights.S"),
+        os.path.join(fw, "lib", "haller", "library.json"),
+        os.path.join(fw, ".pio", "haller", "haller-2-board.bin")
+    ]
     newest = max((os.path.getmtime(p) for p in sources if os.path.exists(p)), default=0)
     if not os.path.exists(cli) or os.path.getmtime(cli) < newest:
         subprocess.run([os.path.join(HERE, "build.sh")], check=True)
