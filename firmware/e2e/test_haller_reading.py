@@ -1,0 +1,63 @@
+"""End-to-end checks for Haller's whole-page reader on the native simulator.
+
+The regular simulator remains the small/legacy fallback used by the browser.
+This target exercises the same Haller page path as the RP2350 boards, including
+the 2x camera-band capture and restartable grayscale JPEG.
+"""
+import subprocess
+
+import pytest
+from PIL import Image, ImageDraw
+
+import device
+from device import Device, FIRMWARE
+
+HALLER_BINARY = FIRMWARE / ".pio/build/sim_haller/program"
+SAMPLES = FIRMWARE / "sim" / "samples"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def haller_simulator():
+    subprocess.run(["pio", "run", "-e", "sim_haller", "-s"], cwd=FIRMWARE, check=True)
+    assert HALLER_BINARY.exists()
+
+
+@pytest.fixture
+def hdev(tmp_path, monkeypatch):
+    monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
+    d = Device(tmp_path)
+    yield d
+    d.close()
+
+
+def test_haller_reads_the_demo_page(hdev):
+    hdev.tap("Scan")
+    hdev.show_page(SAMPLES / "handwritten_page_demo.png")
+    hdev.wait_for(lambda: hdev.screen == "PAGE_REVIEW", ms=30000, what="Haller to read the demo page")
+    text = hdev.text()
+    assert "All 12 read" in text, text
+    assert "Not verified: check each word" in text, text
+
+
+def test_haller_rejects_repeated_strokes(hdev, tmp_path):
+    page = Image.new("L", (1400, 1800), 225)
+    draw = ImageDraw.Draw(page)
+    for row in range(10):
+        for col in range(5):
+            x, y = 120 + col * 250, 160 + row * 150
+            for k in range(3):
+                draw.rectangle([x + k * 40, y, x + k * 40 + 18, y + 60], fill=40)
+    path = tmp_path / "repeated-strokes.png"
+    page.save(path)
+
+    hdev.tap("Scan")
+    hdev.show_page(path)
+    hdev.wait_for(lambda: hdev.screen == "PAGE_FOUND", ms=30000,
+                  what="Haller to reject the repeated strokes")
+    text = hdev.text()
+    assert "Not read" in text, text
+    assert any(message in text for message in (
+        "No seed found on the page", "Goldfish takes 12 or 24 words",
+        "Some words are cut off", "The words are too small",
+    )), text
+    assert any(action in text for action in ("Retake", "Type words")), text
