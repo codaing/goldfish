@@ -87,7 +87,7 @@ $(OBJ)/lib/haller/native/%.c.o: $(HALLER)/%.c
 	$(CC) $(HALLER_CFLAGS) -c $< -o $@
 $(OBJ)/src/haller/weights.S.o: $(WEIGHTS_SRC) $(WEIGHTS_BIN)
 	@mkdir -p $(@D)
-\t$(CC) $(CFLAGS) -DHW8_WEIGHTS_FILE=\"$(WEIGHTS_BIN)\" -c $< -o $@
+	$(CC) $(CFLAGS) -DHW8_WEIGHTS_FILE=\"$(WEIGHTS_BIN)\" -c $< -o $@
 $(WEIGHTS_BIN):
 	cd $(FW) && if command -v uv >/dev/null 2>&1; then uv run --quiet --with numpy python haller/weights.py --out .pio/haller; else python3 haller/weights.py --out .pio/haller; fi
 $(OBJ)/%.c.o: $(FW)/%.c
