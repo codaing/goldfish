@@ -1734,6 +1734,8 @@ static bool page_averaged;     // dim light: the still is the mean of several fr
 // is taken; Scan seed asks for more light instead.
 #define PAGE_CROWDED 40   // a numbered 24-word page finds up to ~26
 static bool page_crowded;
+// Why the captured page produced no word boxes; shown on the retake screen.
+static char page_empty_detail[48];
 static PageCand cands[PAGE_MAX_WORDS];
 static int ncands, read_i;
 static Slot slots[MAX_SLOTS];
@@ -1786,6 +1788,7 @@ static void page_flow_wipe() {
     page_picking_extra = false;
     page_err = nullptr;
     page_crowded = false;
+    page_empty_detail[0] = 0;
     ncands = read_i = nslots = open_slot = 0;
     edit_slot = -1;
 }
@@ -2282,6 +2285,7 @@ bool ui_page_read() {
 
 // The words on the page, as candidates to read. False if there are none.
 static bool page_find_words() {
+    page_empty_detail[0] = 0;
     if (page_find_with_workspace(preview_buf, PREV_W, PREV_H, page_still, page_room, &page)) {
         // Rows the page reader only guessed (a gap in a column) count only if
         // words are missing: a complete page gets no extra "?" rows.
@@ -2309,6 +2313,13 @@ static bool page_find_words() {
                 page_strip_rows(&page, i, CAM_ZOOM, PAGE_SHIFT * CAM_ZOOM, &y0, &y1);   // room to look for where it moved
                 cands[ncands++] = {-1, false, false, uint8_t(i), int16_t(y0), int16_t(y1)};
             }
+    } else {
+        snprintf(page_empty_detail, sizeof(page_empty_detail), "Layout failed");
+    }
+    if (!ncands && !page_crowded && !page_empty_detail[0]) {
+        int found = 0;
+        for (int i = 0; i < page.n; i++) found += !page.words[i].guessed && !page.words[i].unsure;
+        snprintf(page_empty_detail, sizeof(page_empty_detail), "0 boxes: %d/%d", found, page.n);
     }
     return ncands > 0;
 }
@@ -2651,7 +2662,7 @@ static void build_page_found() {
     lv_obj_t *msg = text(scr, "", &inter_13, ncands && !page_err ? TEXT_2 : AMBER, LV_TEXT_ALIGN_CENTER);
     if (page_err) lv_label_set_text(msg, page_err);
     else if (ncands) lv_label_set_text_fmt(msg, "%d found: one box per word?", ncands);
-    else lv_label_set_text(msg, "Fill the view, words level");
+    else lv_label_set_text(msg, page_empty_detail[0] ? page_empty_detail : "Fill the view, words level");
     lv_obj_set_width(msg, CW);
     lv_label_set_long_mode(msg, LV_LABEL_LONG_DOT);
     lv_obj_align(msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + 6);
