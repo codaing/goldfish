@@ -2541,10 +2541,13 @@ static void haller_store_word(const HallerPicture &pic, const haller_result *r, 
     int sw = b > 0 ? int(WR_H * a / b + 0.5f) : WR_W;
     sw = sw < 16 ? 16 : sw > WR_W ? WR_W : sw;
     memset(page_strip_buf, r->words[k].paper, sizeof(page_strip_buf));
-    if (haller_page_word_image(pic, r, k, page_still + page_room - (size_t)WR_H * sw, sw, WR_H,
-                               {preview_buf, sizeof(preview_buf)}) &&
-        store_used + (size_t)WR_H * sw <= page_room - (size_t)WR_H * sw) {
-        for (int y = 0; y < WR_H; y++) memcpy(page_strip_buf + y * WR_W, page_still + page_room - (size_t)WR_H * sw + y * sw, sw);
+    const size_t n = (size_t)WR_H * sw;
+    // Keep the temporary strip at the end of the camera buffer, disjoint
+    // from the strips already stored at its start.
+    if (store_used + n <= page_room - n &&
+        haller_page_word_image(pic, r, k, page_still + page_room - n, sw, WR_H,
+                               {preview_buf, sizeof(preview_buf)})) {
+        for (int y = 0; y < WR_H; y++) memcpy(page_strip_buf + y * WR_W, page_still + page_room - n + y * sw, sw);
         page_store(k, sw);
     } else {
         stored[k] = {0, 0, 0};
@@ -2580,13 +2583,15 @@ static void haller_page_tick() {
     // the cache: preview_buf, which nothing shows while this screen is up (the word reader gives it back first)
     if (word_reader_holds(preview_buf)) word_reader_free();
     uint8_t *memo = preview_buf;
-    HallerUse use;
+    if (r) memset(r, 0, sizeof(*r));
+    HallerUse use = {};
 #ifdef SIM_X11
     lv_mem_monitor_t pool;   // the LVGL pool left during the reading, for the reports
     lv_mem_monitor(&pool);
 #endif
-    int err = !pic.pixels && !pic.rows ? HALLER_ERR_ARGUMENT
-              : !small_raw || !r || (pic.rows && !pic.band.p) ? HALLER_ERR_MEMORY
+    int err = !jr ? HALLER_ERR_MEMORY
+              : !pic.rows ? HALLER_ERR_ARGUMENT
+              : !small_raw || !r || !pic.band.p ? HALLER_ERR_MEMORY
               : haller_page_read(pic, small, {memo, sizeof(preview_buf)}, {page_still, page_room}, haller_progress_cb,
                                  nullptr, r, &use);
     hl_bar = hl_stage = hl_detail = nullptr;

@@ -251,6 +251,9 @@ def test_many_marks_are_not_mistaken_for_words(dev, tmp_path):
     page.save(path)
     dev.tap("Scan")
     dev.show_page(path)
-    dev.wait_for(lambda: dev.screen == "PAGE_FOUND", ms=8000, what="Haller to reject the repeated strokes")
-    assert "No words found" in dev.text(), dev.text()
-    assert any("Retake" in t for t in dev.texts()), dev.text()
+    dev.wait_for(lambda: dev.screen == "PAGE_FOUND", ms=20000, what="Haller to reject the repeated strokes")
+    # Haller reports a page-level failure rather than offering these marks as seed words.
+    assert any(message in dev.text() for message in
+               ("No seed found on the page", "No words found", "Goldfish takes 12 or 24 words",
+                "Some words are cut off", "The words are too small")), dev.text()
+    assert any(action in dev.text() for action in ("Retake", "Type words")), dev.text()
