@@ -40,7 +40,7 @@ static void wipe(void *p, size_t n) {
 // streaming resampler work for the 240x180 camera preview, plus row/alignment.
 #define SCRATCH_BYTES (64u * 1024u)
 #define HEIGHT_FACTOR 0.957
-static const double BOX_MARGINS[3] = {0.0, 0.5, 0.5};  // Haller's default box quad: full height, no extra width
+static const double BOX_MARGINS[3] = {0.15, 0.5, 0.5}; // a little room for faint first/last strokes
 
 static hw8_detector detector;
 static bool detector_opened;
@@ -521,8 +521,8 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     // If exactly one word is missing from a valid 12/24-word count, recover a
     // single obvious vertical gap as a guessed box. It is shown for manual review
     // and never accepted as a word unless the existing reader actually reads it.
-    if (mapped && count < PAGE_MAX_WORDS && hw_valid_count(ctx, count + 1)) {
-        double best_ratio = 1.65;
+    if (mapped && count < PAGE_MAX_WORDS && (count == 23 || count == 11)) {
+        double best_ratio = 1.25;
         int insert_at = -1;
         PageWord guess = {0};
         for (int col = 0; col < ncols; col++) {
@@ -549,7 +549,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
                 const double height = 0.5 * (ha + hb), width = 0.5 * ((a->u1 - a->u0) + (b->u1 - b->u0));
                 const double center_u = 0.25 * (a->u0 + a->u1 + b->u0 + b->u1);
                 const double center_v = 0.25 * (a->v0 + a->v1 + b->v0 + b->v1);
-                if (gaps[i] < 1.45 * height) continue;
+                if (gaps[i] < 1.25 * height) continue;
                 best_ratio = ratio;
                 insert_at = ids[i + 1];
                 guess.u0 = (float)(center_u - width * 0.5);
