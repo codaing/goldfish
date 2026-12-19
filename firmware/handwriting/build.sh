@@ -54,7 +54,7 @@ HFLAGS=(-O2 -ffp-contract=off -std=gnu99 -DHW8_GROUP=2 -DHW_LEAN_SEARCH
         -DHW_DETECTOR_WIDTH=224 -DHW_DETECTOR_HEIGHT=160 -DHW_LEAN_RESAMPLE
         -I"$HALLER" -I"$HALLER/int8" -I"$FW/src/app" -I"$FW/include")
 HALLER_SOURCES=(
-    "$HALLER/haller.c" "$HALLER/handwriting.c" "$HALLER/harness.c"
+    "$HALLER/handwriting.c" "$HALLER/harness.c"
     "$HALLER/hw_read.c" "$HALLER/hw_search.c" "$HALLER/hw_maps.c"
     "$HALLER/hw_layout.c" "$HALLER/hw_numbers.c" "$HALLER/hw_find.c"
     "$HALLER/hw_words.c" "$HALLER/hw_reading.c" "$HALLER/hw_bip39.c"
