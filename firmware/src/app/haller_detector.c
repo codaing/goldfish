@@ -56,6 +56,12 @@ static void haller_parallel(void *, void (*job)(void *), void *a, void *b) {
     haller_parallel_bridge(NULL, job, a, b);
 }
 
+#ifdef HALLER_DEBUG
+static void haller_stage(void *, const char *name, int done, int total) {
+    HDBG("HALLER stage=%s %d/%d\\n", name, done, total);
+}
+#endif
+
 static bool open_detector() {
     if (detector_opened) return true;
     const size_t n = (size_t)(hw8_weights_end - hw8_weights);
@@ -547,6 +553,9 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         hw_ctx_init(&ctx, &settings, &engine, memo_buffer, sizeof(memo_buffer),
                     aligned_search, usable_search, scratch, scratch_size))
         goto done;
+#ifdef HALLER_DEBUG
+    hw_ctx_callbacks(&ctx, NULL, haller_stage, NULL);
+#endif
     if (hw_ctx_photo(&ctx, gray, w, h)) goto done;
 
     hw_det *d = NULL;
