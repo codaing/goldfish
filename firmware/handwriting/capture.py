@@ -253,10 +253,10 @@ def issues(ser, args, key):
         scores = []
         for code in codes:
             if code is not None:
-                ser.write(f"f {code}\\n".encode())
+                ser.write(f"f {code}\n".encode())
                 time.sleep(0.8)   # let the lens settle before measuring this focus
             drain(ser)
-            ser.write(b"c\\n")
+            ser.write(b"c\n")
             shot = read_shot(ser)
             if "still" not in shot:
                 print(f"  focus {code if code is not None else 'default'}: no picture ({shot['error']})")
@@ -277,15 +277,15 @@ def issues(ser, args, key):
             if seed:
                 entry["seed"] = seed
             with open(log, "a") as f:
-                f.write(json.dumps(entry) + "\\n")
+                f.write(json.dumps(entry) + "\n")
             scores.append((code, score))
             print(f"  {name}: {len(words)} boxes, {counts['read']} read, sharpness {score:.1f}" +
                   (", MOVED" if moved(shot) > 15 else ""))
         if scores and codes[0] is not None:
             best = max(scores, key=lambda row: row[1])
             print(f"  sharpest focus: {best[0]} (production default: 400)", flush=True)
-            ser.write(b"f 400\\n")
-    ser.write(b"id done\\n")
+            ser.write(b"f 400\n")
+    ser.write(b"id done\n")
 
 
 def main():
