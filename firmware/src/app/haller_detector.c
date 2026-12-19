@@ -401,76 +401,91 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     const int copy_base = ctx->nboxes;
     hw_cols columns = {0};
     const int column_status = hw_word_columns(ctx, &d->words, &columns);
-    const bool have_columns = columns.col && columns.n > 0;
-    const int grouped_count = have_columns ? hw_word_count(&columns) : 0;
-    HDBG("HALLER boxes columns: status=%d columns=%d words=%d search_left=%u\n",
-         column_status, columns.n, have_columns ? grouped_count : d->words.n, (unsigned)ctx->search.left);
-
+    const bool mapped = columns.col && columns.n > 0 && !ctx->search.failed;
     int32_t flat[HW_BOX_CAPACITY];
     uint8_t column_of[HW_BOX_CAPACITY] = {0};
-    int count = 0;
-    const int32_t *order = NULL;
-    bool mapped = false;
+    int count = 0, ncols = mapped ? columns.n : 1;
 
-    // hw_word_columns may find usable grouped columns, then return HW_FAIL
-    // only because its optional grid/aligned alternatives exhausted scratch.
-    // Keep the valid basic grouping instead of discarding Haller's column order.
-    if (have_columns) {
-        if (grouped_count > 0 && grouped_count <= PAGE_MAX_WORDS && grouped_count <= HW_BOX_CAPACITY) {
-            hw_orders orders = {0};
-            if (!hw_candidate_orders(ctx, &columns, &orders) && orders.order && orders.n > 0)
-                order = orders.order[0];
-
-            // hw_word_columns works on copies of d->words. Map those copies
-            // back to the original detector boxes: grouping can change the
-            // copies' fitted fields, while the originals retain valid quads.
-            int n = 0;
-            mapped = true;
-            for (int c = 0; c < columns.n && mapped; c++) {
-                for (int j = 0; j < columns.col[c].n; j++) {
-                    const int copy_id = columns.col[c].id[j];
-                    const int original = copy_id - copy_base;
-                    if (original < 0 || original >= d->words.n || n >= HW_BOX_CAPACITY) {
-                        mapped = false;
-                        break;
-                    }
-                    flat[n] = d->words.id[original];
-                    column_of[n] = (uint8_t)c;
-                    n++;
-                }
+    if (mapped) {
+        const int grouped = hw_word_count(&columns);
+        if (grouped <= 0 || grouped > HW_BOX_CAPACITY || grouped > PAGE_MAX_WORDS) return false;
+        for (int c = 0; c < columns.n; c++)
+            for (int j = 0; j < columns.col[c].n; j++) {
+                const int copy_id = columns.col[c].id[j];
+                const int original = copy_id - copy_base;
+                if (original < 0 || original >= d->words.n || count >= HW_BOX_CAPACITY) return false;
+                flat[count] = d->words.id[original];
+                column_of[count++] = (uint8_t)c;
             }
-            if (mapped && n == grouped_count) count = n;
-            else order = NULL;
-        }
-    }
-
-    if (!mapped) {
-        // The detector's boxes are already in raster order. This safe fallback
-        // still uses the entire photo when a complex grouping cannot be built.
+        if (count != grouped) return false;
+    } else {
         count = d->words.n;
         if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) return false;
         for (int i = 0; i < count; i++) flat[i] = d->words.id[i];
-        order = NULL;
     }
 
+    // Haller's grouped columns are reliable even when its optional candidate-order
+    // search runs out of temporary memory. Order each column geometrically instead
+    // of falling back to detector/raster order (which interleaves staggered rows).
     double dx_sum = 0, dy_sum = 0, q[8];
-    for (int k = 0; k < count; k++) {
-        const int idx = order ? order[k] : k;
-        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) return false;
+    for (int i = 0; i < count; i++) {
+        if (!box_quad_photo(ctx, d, flat[i], q)) return false;
         const double dx = (q[2] - q[0]) + (q[4] - q[6]);
         const double dy = (q[3] - q[1]) + (q[5] - q[7]);
         const double len = sqrt(dx * dx + dy * dy);
         if (len > 0) dx_sum += dx / len, dy_sum += dy / len;
     }
     const double angle = atan2(dy_sum, dx_sum), c = cos(angle), s = sin(angle);
+    double cu[HW_BOX_CAPACITY], cv[HW_BOX_CAPACITY];
+    double col_u[HW_BOX_CAPACITY] = {0};
+    int col_n[HW_BOX_CAPACITY] = {0};
+    int col_order[HW_BOX_CAPACITY], sorted[HW_BOX_CAPACITY], sorted_col[HW_BOX_CAPACITY];
+    for (int i = 0; i < count; i++) {
+        if (!box_quad_photo(ctx, d, flat[i], q)) return false;
+        double x = 0, y = 0;
+        for (int j = 0; j < 4; j++) x += q[2 * j] * 0.25, y += q[2 * j + 1] * 0.25;
+        cu[i] = x * c + y * s;
+        cv[i] = -x * s + y * c;
+        const int col = mapped ? column_of[i] : 0;
+        col_u[col] += cu[i];
+        col_n[col]++;
+    }
+    for (int col = 0; col < ncols; col++) col_order[col] = col;
+    for (int i = 1; i < ncols; i++)
+        for (int j = i; j > 0; j--) {
+            const int a = col_order[j - 1], b = col_order[j];
+            const double ua = col_u[a] / (col_n[a] ? col_n[a] : 1);
+            const double ub = col_u[b] / (col_n[b] ? col_n[b] : 1);
+            if (ua <= ub) break;
+            col_order[j - 1] = b;
+            col_order[j] = a;
+        }
+
+    int nsorted = 0;
+    for (int ci = 0; ci < ncols; ci++) {
+        const int col = col_order[ci];
+        int members[HW_BOX_CAPACITY], nm = 0;
+        for (int i = 0; i < count; i++)
+            if (!mapped || column_of[i] == col) members[nm++] = i;
+        for (int i = 1; i < nm; i++)
+            for (int j = i; j > 0; j--) {
+                const int a = members[j - 1], b = members[j];
+                if (cv[a] < cv[b] || (cv[a] == cv[b] && cu[a] <= cu[b])) break;
+                members[j - 1] = b;
+                members[j] = a;
+            }
+        for (int j = 0; j < nm; j++) sorted[nsorted] = members[j], sorted_col[nsorted++] = ci;
+    }
+    if (nsorted != count) return false;
+
     page->w = w;
     page->h = h;
     page->cos_a = (float)c;
     page->sin_a = (float)s;
     page->n = count;
     for (int k = 0; k < count; k++) {
-        const int idx = order ? order[k] : k;
-        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) return false;
+        const int i = sorted[k];
+        if (!box_quad_photo(ctx, d, flat[i], q)) return false;
         double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
         for (int j = 0; j < 4; j++) {
             const double x = q[2 * j], y = q[2 * j + 1];
@@ -488,9 +503,62 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
         p->v0 = (float)v0;
         p->v1 = (float)v1;
         p->u_text = p->u0;
-        p->column = mapped ? column_of[idx] : 0;
+        p->column = sorted_col[k];
     }
-    HDBG("HALLER page boxes mapped=%d words=%d\n", mapped, count);
+
+    // If exactly one word is missing from a valid 12/24-word count, recover a
+    // single obvious vertical gap as a guessed box. It is shown for manual review
+    // and never accepted as a word unless the existing reader actually reads it.
+    if (mapped && count < PAGE_MAX_WORDS && hw_valid_count(ctx, count + 1)) {
+        double best_ratio = 1.65;
+        int insert_at = -1, insert_col = -1;
+        PageWord guess = {0};
+        for (int col = 0; col < ncols; col++) {
+            int ids[HW_BOX_CAPACITY], n = 0;
+            for (int i = 0; i < page->n; i++)
+                if (page->words[i].column == col) ids[n++] = i;
+            if (n < 4) continue;
+            double gaps[HW_BOX_CAPACITY];
+            for (int i = 1; i < n; i++)
+                gaps[i - 1] = (page->words[ids[i]].v0 + page->words[ids[i]].v1 -
+                               page->words[ids[i - 1]].v0 - page->words[ids[i - 1]].v1) * 0.5;
+            for (int i = 1; i < n - 1; i++)
+                for (int j = i; j > 0 && gaps[j] < gaps[j - 1]; j--) {
+                    const double tmp = gaps[j]; gaps[j] = gaps[j - 1]; gaps[j - 1] = tmp;
+                }
+            const double typical = gaps[(n - 1) / 2];
+            if (typical <= 0) continue;
+            for (int i = 0; i < n - 1; i++) {
+                const double ratio = gaps[i] / typical;
+                if (ratio <= best_ratio) continue;
+                const PageWord &a = page->words[ids[i]], &b = page->words[ids[i + 1]];
+                const double ha = a.v1 - a.v0, hb = b.v1 - b.v0;
+                const double height = 0.5 * (ha + hb), width = 0.5 * ((a.u1 - a.u0) + (b.u1 - b.u0));
+                const double center_u = 0.25 * (a.u0 + a.u1 + b.u0 + b.u1);
+                const double center_v = 0.25 * (a.v0 + a.v1 + b.v0 + b.v1);
+                if (gaps[i] < 1.45 * height) continue;
+                best_ratio = ratio;
+                insert_at = ids[i + 1];
+                insert_col = col;
+                guess.u0 = (float)(center_u - width * 0.5);
+                guess.u1 = (float)(center_u + width * 0.5);
+                guess.v0 = (float)(center_v - height * 0.5);
+                guess.v1 = (float)(center_v + height * 0.5);
+                guess.u_text = guess.u0;
+                guess.column = col;
+                guess.guessed = true;
+            }
+        }
+        if (insert_at >= 0) {
+            memmove(&page->words[insert_at + 1], &page->words[insert_at],
+                    (size_t)(page->n - insert_at) * sizeof(PageWord));
+            page->words[insert_at] = guess;
+            page->n++;
+            for (int i = insert_at + 1; i < page->n; i++)
+                if (page->words[i].column > insert_col) page->words[i].column++;
+        }
+    }
+    HDBG("HALLER page boxes mapped=%d words=%d columns_status=%d\n", mapped, page->n, column_status);
     return true;
 }
 
