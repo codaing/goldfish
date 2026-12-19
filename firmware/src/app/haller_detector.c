@@ -176,7 +176,7 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     rows.fill = median_of_counts(count, (size_t)rw * rh);
 
     hw_maps *maps = hw_maps_new(&ctx->search, ctx, mh, mw, HW_MAPS_CAPACITY(mh, mw));
-    if (!maps) { HDBG("HALLER detect: map arena exhausted used=%u size=%u\\n", (unsigned)ctx->search.used, (unsigned)ctx->search.size); return false; }
+    if (!maps) { HDBG("HALLER detect: map arena exhausted used=%u size=%u\\n", (unsigned)ctx->search.left, (unsigned)ctx->search_size); return false; }
 
     MapSink sink = {maps, mw};
     RunContext run = {rows, sink};
