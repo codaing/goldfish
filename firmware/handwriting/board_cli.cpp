@@ -57,9 +57,14 @@ int main(int argc, char **argv) {
                 win[y * cw + x] = ix >= 0 && iy >= 0 && ix < w && iy < h ? img[iy * w + ix] : 128;
             }
         stbi_image_free(img);
-        // the simulator's camera: the view fitted to the 2x picture, the still from it
+        // The simulator's camera: the view fitted to the 2x picture. A 240x180
+        // input is already the exact production still; do not round-trip it
+        // through an upscale/downscale before asking Haller to detect the page.
         fit(win, cw, ch, zoomed, ZW, ZH);
-        fit_still(zoomed, still, SW, SH, CAM_ZOOM);
+        if (w == SW && h == SH && x0 == 0 && y0 == 0 && cw == SW && ch == SH)
+            memcpy(still, win, sizeof(still));
+        else
+            fit_still(zoomed, still, SW, SH, CAM_ZOOM);
         free(win);
         float s = fminf((float)ZW / cw, (float)ZH / ch);
         float ox = (ZW - int(cw * s)) / 2, oy = (ZH - int(ch * s)) / 2;
