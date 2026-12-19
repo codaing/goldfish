@@ -52,7 +52,7 @@ static void test_detect_printed_seed_image() {
     uint8_t *img = stbi_load("sim/samples/printed_seed_12.png", &w, &h, &n, 1);
     TEST_ASSERT_NOT_NULL(img);
     Page detected = {};
-    const bool ok = page_find(img, w, h, &detected);
+    const bool ok = page_find_legacy(img, w, h, &detected);
     stbi_image_free(img);
     TEST_ASSERT_TRUE(ok);
     int found = 0, guessed = 0;
@@ -91,7 +91,7 @@ static void test_detect_printed_seed_camera_frame() {
     // Haller's search arena after the still has been copied to preview_buf.
     static uint8_t workspace[2 * 240 * 180];
     Page detected = {};
-    const bool ok = page_find_with_workspace(camera, 240, 180, workspace, sizeof(workspace), &detected);
+    const bool ok = page_find_legacy(camera, 240, 180, &detected);
     int found = 0, guessed = 0;
     if (ok)
         for (int i = 0; i < detected.n; i++) {
@@ -107,7 +107,7 @@ static void test_detect_printed_seed_camera_frame() {
 // Every word offered is the right one, in reading order (left column top to
 // bottom, then the right one), and nearly all of them are offered.
 static void test_reads_page_in_order() {
-    TEST_ASSERT_TRUE(page_find(gray, gw, gh, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(gray, gw, gh, &page));
     static uint8_t strip[WR_H * WR_W];
     int next = 0, offered = 0;
     for (int i = 0; i < page.n; i++) {
@@ -162,7 +162,7 @@ static int read_in_order(const uint8_t *strips, int n) {
 static void test_board_sized_bands() {
     const int lw = 200, lh = lw * 1800 / 1400, Z = 2, BAND = 100;
     uint8_t *low = load_resized(lw, lh), *hi = load_resized(lw * Z, lh * Z);
-    TEST_ASSERT_TRUE(page_find(low, lw, lh, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(low, lw, lh, &page));
     static uint8_t strips[PAGE_MAX_WORDS][WR_H * WR_W];
     for (int i = 0; i < page.n; i++) page_strip(low, &page, i, strips[i]);
     int low_offered = read_in_order(&strips[0][0], page.n);
@@ -196,7 +196,7 @@ static void test_band_shift() {
             int sx = x - SX < 0 ? 0 : x - SX >= hw ? hw - 1 : x - SX, sy = y - SY < 0 ? 0 : y - SY >= hh ? hh - 1 : y - SY;
             moved[y * hw + x] = hi[sy * hw + sx];
         }
-    TEST_ASSERT_TRUE(page_find(low, lw, lh, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(low, lw, lh, &page));
     static uint8_t plain[PAGE_MAX_WORDS][WR_H * WR_W], fixed[PAGE_MAX_WORDS][WR_H * WR_W];
     int right = 0;
     for (int i = 0; i < page.n; i++) {
@@ -231,7 +231,7 @@ static void test_band_refine() {
     for (int lw = 130; lw <= 200; lw += 70 / 3) {
         const int lh = lw * 1800 / 1400;
         uint8_t *low = load_resized(lw, lh), *hi = load_resized(lw * Z, lh * Z);
-        TEST_ASSERT_TRUE(page_find(low, lw, lh, &page));
+        TEST_ASSERT_TRUE(page_find_legacy(low, lw, lh, &page));
         static Page before;
         before = page;
         static uint8_t plain[PAGE_MAX_WORDS][WR_H * WR_W], wide[PAGE_MAX_WORDS][WR_H * WR_W];
@@ -269,7 +269,7 @@ static void test_dim_page() {
     uint8_t *low = load_resized(lw, lh), *hi = load_resized(lw * Z, lh * Z);
     for (int i = 0; i < lw * lh; i++) low[i] = uint8_t(low[i] * 3 / 10);
     for (int i = 0; i < lw * lh * Z * Z; i++) hi[i] = uint8_t(hi[i] * 3 / 10);
-    TEST_ASSERT_TRUE(page_find(low, lw, lh, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(low, lw, lh, &page));
     static uint8_t strips[PAGE_MAX_WORDS][WR_H * WR_W];
     for (int i = 0; i < page.n; i++) page_strip_band(hi, 0, lh * Z, Z, 0, 0, &page, i, strips[i]);
     int offered = read_in_order(&strips[0][0], page.n);
@@ -299,7 +299,7 @@ static void test_faint_ink() {
     uint8_t *low = load_resized(lw, lh), *hi = load_resized(lw * Z, lh * Z);
     faint(low, lw * lh);
     faint(hi, lw * lh * Z * Z);
-    TEST_ASSERT_TRUE(page_find(low, lw, lh, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(low, lw, lh, &page));
     static uint8_t strips[PAGE_MAX_WORDS][WR_H * WR_W];
     for (int i = 0; i < page.n; i++) page_strip_band(hi, 0, lh * Z, Z, 0, 0, &page, i, strips[i]);
     int offered = read_in_order(&strips[0][0], page.n);
@@ -329,7 +329,7 @@ static void test_grainy_board_still() {
         for (int x = 0; x < lw; x++)
             low[y * lw + x] = uint8_t((hi[2 * y * w + 2 * x] + hi[2 * y * w + 2 * x + 1] + hi[(2 * y + 1) * w + 2 * x] +
                                        hi[(2 * y + 1) * w + 2 * x + 1]) / 4);
-    TEST_ASSERT_TRUE(page_find(low, lw, lh, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(low, lw, lh, &page));
     static uint8_t strip[WR_H * WR_W];
     int in_place = 0;
     for (int i = 0; i < page.n; i++) {
@@ -387,7 +387,7 @@ static void test_page_on_dark_table() {
     TEST_ASSERT_NOT_NULL(src);
     uint8_t *low = page_on_table(src, sw, sh, W), *hi = page_on_table(src, sw, sh, W * Z);
     stbi_image_free(src);
-    TEST_ASSERT_TRUE(page_find(low, W, H, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(low, W, H, &page));
     static uint8_t strips[PAGE_MAX_WORDS][WR_H * WR_W];
     int on_table = 0;
     float left = W, right = 0;
@@ -448,7 +448,7 @@ static void test_last_row_at_card_edge() {
             low[y * lw + x] = uint8_t(sum / ((xb - xa) * (yb - ya)));
         }
     stbi_image_free(img);
-    TEST_ASSERT_TRUE(page_find(low, lw, lh, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(low, lw, lh, &page));
     const float k = float(lw) / w;
     bool glass = word_at(345 * k, 718 * k), satoshi = word_at(880 * k, 733 * k);   // the last row, both columns
     printf("card cut under its last row: %d words found, GLASS %s, SATOSHI %s\n", page.n, glass ? "found" : "missed",
@@ -475,7 +475,7 @@ static void test_bold_writing_big() {
                 }
             bold[y * lw + x] = uint8_t(m < 140 ? m / 3 : img[y * lw + x]);   // strokes: thick and black
         }
-    TEST_ASSERT_TRUE(page_find(bold, lw, lh, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(bold, lw, lh, &page));
     int found = 0;
     for (int i = 0; i < page.n; i++) found += !page.words[i].guessed;
     printf("bold writing at 400 px: %d words found\n", found);
@@ -504,7 +504,7 @@ static void test_short_words_stacked_close() {
         word(20, ys[r], hs[r]);
         word(130, 10 + 28 * r, 20);
     }
-    TEST_ASSERT_TRUE(page_find(img, W, H, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(img, W, H, &page));
     int found = 0;
     for (int i = 0; i < page.n; i++) found += !page.words[i].guessed;
     printf("two short words stacked close: %d words found\n", found);
@@ -532,7 +532,7 @@ static void test_rows_run_together() {
     }
     box(34, 10 + 22 * 2 + 16, 36, 10 + 22 * 3);         // column 1: rows 3 and 4 joined by a neck (under 40 pixels down, so not a line the eraser takes)
     box(152, 10 + 22 * 5 + 16, 155, 10 + 22 * 5 + 34);  // column 2: a tail under row 6
-    TEST_ASSERT_TRUE(page_find(img, W, H, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(img, W, H, &page));
     int found = 0, tall = 0;
     float tail = 0;
     for (int i = 0; i < page.n; i++) {
@@ -574,7 +574,7 @@ static void test_grain_lowers_letter_height() {
     const int dash_x[9] = {76, 88, 100, 112, 184, 196, 208, 220, 232};
     for (int c = 0; c < 9; c++)   // grain: dashes 2 x 9, too narrow to be words
         for (int y = 0; y + 9 <= H; y += 10) box(dash_x[c], y, dash_x[c] + 2, y + 9);
-    TEST_ASSERT_TRUE(page_find(img, W, H, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(img, W, H, &page));
     int found = 0, short_ = 0;
     for (int i = 0; i < page.n; i++) {
         const PageWord &pw = page.words[i];
@@ -615,7 +615,7 @@ static void test_two_digit_numbers_apart() {
         number(170, y);
         word(188, y);
     }
-    TEST_ASSERT_TRUE(page_find(img, W, H, &page));
+    TEST_ASSERT_TRUE(page_find_legacy(img, W, H, &page));
     int found = 0, columns = 0, joined = 0;
     for (int i = 0; i < page.n; i++) {
         const PageWord &pw = page.words[i];
@@ -632,7 +632,7 @@ static void test_two_digit_numbers_apart() {
 
 static void test_blank_page() {
     memset(gray, 210, (size_t)gw * gh);
-    TEST_ASSERT_FALSE(page_find(gray, gw, gh, &page));
+    TEST_ASSERT_FALSE(page_find_legacy(gray, gw, gh, &page));
 }
 
 // The Check words list keeps a seed's words: extra pieces that can't be words

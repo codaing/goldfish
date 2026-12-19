@@ -15,7 +15,7 @@ DEPS    := $(FW)/.pio/libdeps/sim
 LVGL    := $(DEPS)/lvgl
 WALLY   := $(DEPS)/libwally-core
 HALLER  := $(FW)/lib/haller/native
-HALLER_DEFS := -DHW_LEAN_SEARCH -DHW_BOX_CAPACITY=80 -DHW_MAPS_VALUES=4096 -DHW_LINK_Q=8 -DHW_LINE_MEMOS=1 -DHW_DETECTOR_WIDTH=224 -DHW_DETECTOR_HEIGHT=160 -DHW8_GROUP=2 -DHW_LEAN_RESAMPLE
+HALLER_DEFS := -DHW8_GROUP=2
 HALLER_INCS := -I$(HALLER) -I$(HALLER)/int8
 HALLER_CFLAGS = $(CFLAGS) $(HALLER_DEFS) $(HALLER_INCS) -O2 -ffp-contract=off
 OUT     := $(FW)/.pio/build/web
@@ -28,9 +28,10 @@ DEFS    := -DLV_CONF_INCLUDE_SIMPLE -DWALLY_ABI_NO_ELEMENTS
 INCS    := -I$(FW)/include -I$(LVGL) -I$(WALLY)/include -I$(FW)/lib/quirc/src -I$(HALLER) -I$(HALLER)/int8
 CFLAGS  := $(OPT) $(DEFS) $(INCS) -MMD -MP   # -MMD: a header change rebuilds what includes it
 
-APP_SRC   := $(wildcard $(FW)/src/app/*.cpp $(FW)/src/app/*.c $(FW)/src/app/fonts/*.c $(FW)/src/app/images/*.c) $(FW)/src/web/main.cpp
-HALLER_SRC := $(wildcard $(HALLER)/hw_*.c) $(HALLER)/handwriting.c $(HALLER)/harness.c $(HALLER)/int8/hw8.c
+APP_SRC   := $(filter-out $(FW)/src/app/haller_page.cpp $(FW)/src/app/haller_detector.c,$(wildcard $(FW)/src/app/*.cpp $(FW)/src/app/*.c $(FW)/src/app/fonts/*.c $(FW)/src/app/images/*.c)) $(FW)/src/web/main.cpp
+HALLER_SRC := $(HALLER)/int8/hw8.c
 WEIGHTS_BIN := $(FW)/.pio/haller/haller-2-board.bin
+WEIGHTS_MODEL := $(FW)/.pio/haller/haller-2.bin
 WEIGHTS_SRC := $(FW)/src/haller/weights.S
 LVGL_SRC  := $(shell find $(LVGL)/src -name '*.c')
 QUIRC_SRC := $(wildcard $(FW)/lib/quirc/src/*.c)
@@ -85,11 +86,13 @@ $(OBJ)/src/app/haller_detector.c.o: $(FW)/src/app/haller_detector.c
 $(OBJ)/lib/haller/native/%.c.o: $(HALLER)/%.c
 	@mkdir -p $(@D)
 	$(CC) $(HALLER_CFLAGS) -c $< -o $@
-$(OBJ)/src/haller/weights.S.o: $(WEIGHTS_SRC) $(WEIGHTS_BIN)
+$(OBJ)/src/haller/weights.S.o: $(WEIGHTS_SRC) $(WEIGHTS_BIN) $(WEIGHTS_MODEL)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -x assembler-with-cpp -D__EMSCRIPTEN__ -DHW8_WEIGHTS_FILE=\"$(WEIGHTS_BIN)\" -c $< -o $@
+	$(CC) $(CFLAGS) -x assembler-with-cpp -D__EMSCRIPTEN__ -DHW8_WEIGHTS_FILE=\"$(WEIGHTS_BIN)\" -DHALLER_MODEL_FILE=\"$(WEIGHTS_MODEL)\" -c $< -o $@
 $(WEIGHTS_BIN):
 	cd $(FW) && if command -v uv >/dev/null 2>&1; then uv run --quiet --with numpy python haller/weights.py --out .pio/haller; else python3 haller/weights.py --out .pio/haller; fi
+$(WEIGHTS_MODEL): $(WEIGHTS_BIN)
+	@test -f $@
 $(OBJ)/%.c.o: $(FW)/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
