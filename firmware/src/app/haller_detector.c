@@ -372,7 +372,10 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
         // The detector's boxes are already in raster order. This safe fallback
         // still uses the entire photo when a complex grouping cannot be built.
         count = d->words.n;
-        if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) return false;
+        if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) {
+            HDBG("HALLER page: invalid fallback word count=%d capacity=%d\\n", count, HW_BOX_CAPACITY);
+            return false;
+        }
         for (int i = 0; i < count; i++) flat[i] = d->words.id[i];
         order = NULL;
     }
@@ -380,7 +383,10 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     double dx_sum = 0, dy_sum = 0, q[8];
     for (int k = 0; k < count; k++) {
         const int idx = order ? order[k] : k;
-        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) return false;
+        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) {
+            HDBG("HALLER page: invalid first-pass order index=%d count=%d mapped=%d\\n", idx, count, mapped);
+            return false;
+        }
         const double dx = (q[2] - q[0]) + (q[4] - q[6]);
         const double dy = (q[3] - q[1]) + (q[5] - q[7]);
         const double len = sqrt(dx * dx + dy * dy);
@@ -394,7 +400,10 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     page->n = count;
     for (int k = 0; k < count; k++) {
         const int idx = order ? order[k] : k;
-        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) return false;
+        if (idx < 0 || idx >= count || !box_quad_photo(ctx, d, flat[idx], q)) {
+            HDBG("HALLER page: invalid second-pass order index=%d count=%d mapped=%d\\n", idx, count, mapped);
+            return false;
+        }
         double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
         for (int j = 0; j < 4; j++) {
             const double x = q[2 * j], y = q[2 * j + 1];
@@ -404,7 +413,12 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
             if (v < v0) v0 = v;
             if (v > v1) v1 = v;
         }
-        if (u1 <= u0 || v1 <= v0) return false;
+        if (u1 <= u0 || v1 <= v0) {
+            HDBG("HALLER page: invalid geometry k=%d idx=%d box=%d q=(%g,%g)(%g,%g)(%g,%g)(%g,%g) bounds=(%g,%g,%g,%g) scale=%g offset=(%d,%d) origin=(%d,%d)\\n",
+                 k, idx, flat[idx], q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], u0, u1, v0, v1,
+                 d->s, d->ox, d->oy, d->x0, d->y0);
+            return false;
+        }
         PageWord *p = &page->words[k];
         memset(p, 0, sizeof(*p));
         p->u0 = (float)u0;
