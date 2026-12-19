@@ -444,9 +444,12 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     engine.channels[HW_CH_HEIGHT] = 7;
     engine.channels[HW_CH_CARD_KERNEL] = 8;
     engine.channels[HW_CH_LINK] = 9;
-    engine.channels[HW_CH_FINGERPRINT] = -1;
-    engine.channels[HW_CH_CODE] = -1;
-    engine.channels[HW_CH_OTHER_TEXT] = -1;
+    // Haller-2 detector map indices from the pinned haller-weights.json manifest.
+    // These three line maps are required by Haller's layout engine: their presence
+    // marks this as the reassigned Haller-2 detector (not the older Haller-1 path).
+    engine.channels[HW_CH_FINGERPRINT] = 3;
+    engine.channels[HW_CH_CODE] = 4;
+    engine.channels[HW_CH_OTHER_TEXT] = 5;
     engine.height_factor = 1.0;
 
     wipe(memo_buffer, sizeof(memo_buffer));
@@ -493,32 +496,9 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         ok = page_from_boxes(&ctx, d, w, h, page);
     }
 
-    // A portrait sheet can occupy only the middle of the landscape camera
-    // preview. If the full-frame pass did not yield words or a card ROI,
-    // give Haller one more pass on a centered 70%-width crop. This is only
-    // an ROI hint: all word boxes and reading order still come from Haller.
-    if (!ok && w > h) {
-        const int rw = w * 7 / 10;
-        const int region[4] = {(w - rw) / 2, 0, (w + rw) / 2, h};
-        if (!hw_ctx_photo(&ctx, gray, w, h) && detect(&ctx, region, scratch, SCRATCH_BYTES, &d)) {
-            HDBG("HALLER center ROI=%d,%d-%d,%d word_boxes=%d cards=%d numbers=%d\\n", region[0], region[1], region[2], region[3], d->words.n, d->cards, d->numbers.n);
-            ctx.det = d;
-            hw_layout zoom_layout = {0};
-            hw_not_found zoom_nf = {0};
-            const hw_arena zoom_before = ctx.search;
-            const int zoom_boxes = ctx.nboxes;
-            const int zoom_found = hw_find_words(&ctx, 0, 0, &zoom_layout, &zoom_nf);
-            HDBG("HALLER center layout: found=%d count=%d not_found=%s\\n", zoom_found, zoom_layout.count, zoom_nf.message);
-            if (zoom_found > 0 && page_from_layout(&zoom_layout, &settings, w, h, page)) {
-                ok = true;
-            } else {
-                ctx.search = zoom_before;
-                ctx.nboxes = zoom_boxes;
-                ctx.det = d;
-                ok = page_from_boxes(&ctx, d, w, h, page);
-            }
-        }
-    }
+    // Do not retry on an arbitrary center crop: the whole camera frame is the
+    // detection domain. Haller's document-region refinement above is derived
+    // from the full-frame detections and maps all boxes back to the full photo.
 
 done:
     HDBG("HALLER page result=%d words=%d\\n", ok, ok ? page->n : 0);
