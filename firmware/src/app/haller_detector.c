@@ -20,13 +20,7 @@
 #include <stddef.h>
 #ifdef HALLER_DEBUG
 #include <stdio.h>
-#define HDBG(...) fprintf(stderr, __VA_ARGS__)
-#else
-#define HDBG(...) ((void)0)
-#endif
-#ifdef HALLER_DEBUG
-#include <stdio.h>
-#define HDBG(...) fprintf(stderr, __VA_ARGS__)
+#define HDBG(...) printf(__VA_ARGS__)
 #else
 #define HDBG(...) ((void)0)
 #endif
@@ -59,7 +53,7 @@ static void haller_parallel(void *, void (*job)(void *), void *a, void *b) {
 #ifdef HALLER_DEBUG
 static void haller_stage(void *arg, const char *name, int done, int total) {
     const hw_ctx *ctx = (const hw_ctx *)arg;
-    HDBG("HALLER stage=%s %d/%d search_left=%u\\n", name, done, total,
+    HDBG("HALLER stage=%s %d/%d search_left=%u\n", name, done, total,
          ctx ? (unsigned)ctx->search.left : 0);
 }
 #endif
@@ -584,7 +578,8 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     hw_not_found not_found = {0};
     const int layout_status = hw_find_words(&ctx, 0, 0, &layout, &not_found);
     HDBG("HALLER full layout status=%d words=%d variants=%d orders=%d complete=%d search_left=%u\n",
-         layout_status, layout.count, layout.variants, layout.orders.n, layout.complete, (unsigned)ctx.search.left);
+         layout_status, layout.count, layout.variants, layout.orders.n, layout.complete, (unsigned)ctx.search.left,
+         ctx.search.failed);
     if (layout_status > 0)
         ok = page_from_layout(&layout, w, h, page);
 
