@@ -2562,8 +2562,7 @@ static void haller_fail(const char *msg, const char *sub) {
 static void haller_page_tick() {
     lv_timer_delete(page_timer);
     page_timer = nullptr;
-    // the picture: the camera's JPEG with its decoder and the reading's band of rows (from the LVGL pool), or
-    // the whole picture
+    // the picture: the high-resolution band JPEG and the reading's row decoder/band (from the LVGL pool)
     HallerPicture pic = {};
     jpeg_rows *jr = hl_jpeg_n ? (jpeg_rows *)lv_malloc(sizeof(jpeg_rows)) : nullptr;
     if (jr && jpeg_rows_open(jr, hl_jpeg, hl_jpeg_n) == 0) {
@@ -2572,9 +2571,7 @@ static void haller_page_tick() {
         pic.w = jr->width, pic.h = jr->height;
         pic.band.n = (size_t)HALLER_BAND_ROWS * pic.w;
         pic.band.p = (uint8_t *)lv_malloc(pic.band.n);
-    } else if (!hl_jpeg_n) {
-        pic.pixels = platform_camera_picture(&pic.w, &pic.h);
-    }
+    } // haller_page_start only enters this step after the band JPEG was created.
     size_t small_n = haller_small_bytes();
     void *small_raw = lv_malloc(small_n + 15), *small = (void *)(((uintptr_t)small_raw + 15) & ~(uintptr_t)15);
     haller_result *r = (haller_result *)lv_malloc(sizeof(haller_result));
@@ -2604,9 +2601,7 @@ static void haller_page_tick() {
         fprintf(stderr, "haller: picture %s %dx%d jpeg %zu q%d band %zu rows decoded %ld; LVGL pool free %zu, largest %zu\n",
                 pic.rows ? "jpeg" : "whole", pic.w, pic.h, pic.rows ? hl_jpeg_n : (size_t)0, hl_jpeg_q, pic.band.n,
                 jr ? jr->decoded_rows : 0L, (size_t)pool.free_size, (size_t)pool.free_biggest_size);
-        if (pic.rows)
-            fprintf(stderr, "haller: re-encode work %zu (state %zu, decoder %zu, band %zu) of %zu\n", hl_regray.total,
-                    hl_regray.state, hl_regray.decoder, hl_regray.band, jpeg_regray_work_bytes(pic.w));
+
     }
 #endif
     store_used = 0;
