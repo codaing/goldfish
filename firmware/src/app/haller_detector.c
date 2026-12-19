@@ -20,7 +20,7 @@
 #include <stddef.h>
 #ifdef HALLER_DEBUG
 #include <stdio.h>
-#define HDBG(...) printf(__VA_ARGS__)
+#define HDBG(...) fprintf(stderr, __VA_ARGS__)
 #else
 #define HDBG(...) ((void)0)
 #endif
