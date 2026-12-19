@@ -31,11 +31,9 @@ Run from firmware/ (page_cli: handwriting/build.sh):
       scores every light setup shot so far, still and zoom
   uv run --with pyserial --with pillow python handwriting/capture.py --issues
       collects shots that go wrong: type a card id (optional) and a note, Enter
-      shoots (or tap the board). Each shot goes through the board's reader
-      (out/board_cli) at once and is saved to <out>/issues/<day>/ with the
-      boxes drawn as the board shows them: green right slot, orange right word
-      in the wrong slot, red a wrong word, grey not read, blue a guessed row.
-      issues.jsonl there lists every shot with its note and counts.
+      shoots (or tap the board). The Haller-backed native reader analyzes the
+      original 240x180 full-frame still and the 480x360 zoom separately; both
+      overlays and separate counts are saved to <out>/issues/<day>/.
   uv run --with pyserial --with pillow python handwriting/capture.py --redraw <issues folder>
       reads those shots again with the current reader (after a change): new
       boxes and counts, and a labels.json so eval_pages.py can score the folder
