@@ -79,7 +79,7 @@ $(OBJ)/src/app/ui.cpp.o: $(FW)/include/version.h
 $(OBJ)/%.cpp.o: $(FW)/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CFLAGS) -std=gnu++17 -c $< -o $@
-$(OBJ)/src/app/haller_page.c.o: $(FW)/src/app/haller_page.c
+$(OBJ)/src/app/haller_detector.c.o: $(FW)/src/app/haller_detector.c
 	@mkdir -p $(@D)
 	$(CC) $(HALLER_CFLAGS) -c $< -o $@
 $(OBJ)/lib/haller/native/%.c.o: $(HALLER)/%.c
