@@ -2871,12 +2871,17 @@ static void page_oom(const char *what) {
 static void page_tick(lv_timer_t *t) {
 #ifdef HALLER_READER
     if (page_step == PAGE_HALLER) { haller_page_tick(); return; }
-    if (page_step == PAGE_FIND && !hl_active && haller_page_start()) return;
+    if (page_step == PAGE_FIND && !hl_active) {
+        // If the preview is dim, average it before switching to the sharper
+        // bands: those are single frames and would throw away the extra light.
+        page_averaged = platform_camera_still_average();
+        if (!page_averaged && haller_page_start()) return;
+    }
 #endif
     if (page_step == PAGE_FIND) {
         // dim light: more frames into the still, here and not in the tap that
         // took it (slow work there ate the next tap), under "Hold still"
-        page_averaged = platform_camera_still_average();
+        if (!page_averaged) page_averaged = platform_camera_still_average();
         // Words found shows the photo as the preview did; kept in preview_buf
         // (idle now), as the still's memory becomes the strips' store.
         for (int y = 0; y < PREV_H; y++)
