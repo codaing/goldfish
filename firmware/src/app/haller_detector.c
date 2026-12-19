@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdbool.h>
 #include <stddef.h>
 #ifdef HALLER_DEBUG
@@ -49,6 +50,9 @@ static const double BOX_MARGINS[3] = {0.15, 0.5, 0.5}; // a little room for fain
 static hw8_detector detector;
 static bool detector_opened;
 static uint8_t memo_buffer[512] __attribute__((aligned(16)));
+static char page_diagnostic[48];
+static void page_diag(const char *s) { snprintf(page_diagnostic, sizeof(page_diagnostic), "%s", s); }
+const char *page_find_diagnostic(void) { return page_diagnostic; }
 
 static void haller_parallel(void *, void (*job)(void *), void *a, void *b) {
     haller_parallel_bridge(NULL, job, a, b);
@@ -351,34 +355,33 @@ static bool page_from_haller_layout(hw_ctx *ctx, const hw_det *d, int w, int h, 
     HDBG("HALLER columns status=%d columns=%d words=%d search_left=%u\n",
          grouped, columns.n, grouped > 0 ? hw_word_count(&columns) : d->words.n,
          (unsigned)ctx->search.left);
-    if (grouped <= 0 || !columns.col || columns.n <= 0) return false;
+    if (grouped <= 0 || !columns.col || columns.n <= 0) { snprintf(page_diagnostic, sizeof(page_diagnostic), "Columns %d boxes %d", grouped, d->words.n); return false; }
 
     const int count = hw_word_count(&columns);
-    if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) return false;
+    if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) { snprintf(page_diagnostic, sizeof(page_diagnostic), "Word count %d", count); return false; }
 
     hw_layout layout = {0};
     layout.count = count;
-    if (hw_candidate_orders(ctx, &columns, &layout.orders) ||
-        layout.orders.n <= 0 || layout.orders.count != count)
-        return false;
+    const int order_status = hw_candidate_orders(ctx, &columns, &layout.orders);
+    if (order_status || layout.orders.n <= 0 || layout.orders.count != count) { snprintf(page_diagnostic, sizeof(page_diagnostic), "Order %d n%d c%d", order_status, layout.orders.n, layout.orders.count); return false; }
 
     layout.quads = (double *)hw_take(&ctx->search, (size_t)count * 8 * sizeof(double));
     layout.doubtful = (uint8_t *)hw_take(&ctx->search, (size_t)count);
-    if (!layout.quads || !layout.doubtful) return false;
+    if (!layout.quads || !layout.doubtful) { page_diag("Layout memory"); return false; }
     memset(layout.doubtful, 0, (size_t)count);
 
     int at = 0;
     for (int c = 0; c < columns.n; c++) {
         for (int j = 0; j < columns.col[c].n; j++) {
             const int id = columns.col[c].id[j];
-            if (id < 0 || id >= ctx->nboxes || at >= count) return false;
+            if (id < 0 || id >= ctx->nboxes || at >= count) { page_diag("Bad box index"); return false; }
             double *q = layout.quads + (size_t)at++ * 8;
             hw_box_quad(&HW_BOX(ctx, id), BOX_MARGINS, q);
             for (int k = 0; k < 4; k++)
                 hw_to_photo(d, q[2 * k], q[2 * k + 1], &q[2 * k], &q[2 * k + 1]);
         }
     }
-    if (at != count) return false;
+    if (at != count) { page_diag("Box count mismatch"); return false; }
 
     HDBG("HALLER candidate orders=%d words=%d; selecting Haller's primary order\n",
          layout.orders.n, count);
@@ -387,14 +390,13 @@ static bool page_from_haller_layout(hw_ctx *ctx, const hw_det *d, int w, int h, 
 
 static bool page_from_layout(const hw_layout *layout, int w, int h, Page *page) {
     if (!layout || layout->count <= 0 || layout->count > PAGE_MAX_WORDS || !layout->quads ||
-        !layout->orders.order || layout->orders.n <= 0 || layout->orders.count != layout->count)
-        return false;
+        !layout->orders.order || layout->orders.n <= 0 || layout->orders.count != layout->count) { page_diag("Invalid layout"); return false; }
     const int count = layout->count;
     const int32_t *order = layout->orders.order[0];
     double dx_sum = 0, dy_sum = 0;
     for (int k = 0; k < count; k++) {
         const int idx = order[k];
-        if (idx < 0 || idx >= count) return false;
+        if (idx < 0 || idx >= count) { page_diag("Bad order index"); return false; }
         const double *q = layout->quads + (size_t)idx * 8;  // first Haller crop variant, already in photo pixels
         const double dx = (q[2] - q[0]) + (q[4] - q[6]);
         const double dy = (q[3] - q[1]) + (q[5] - q[7]);
@@ -419,7 +421,7 @@ static bool page_from_layout(const hw_layout *layout, int w, int h, Page *page) 
             if (v < v0) v0 = v;
             if (v > v1) v1 = v;
         }
-        if (u1 <= u0 || v1 <= v0) return false;
+        if (u1 <= u0 || v1 <= v0) { page_diag("Invalid word geometry"); return false; }
         PageWord *p = &page->words[k];
         memset(p, 0, sizeof(*p));
         p->u0 = (float)u0;
@@ -438,10 +440,12 @@ static bool page_from_layout(const hw_layout *layout, int w, int h, Page *page) 
 // Goldfish's Haller-2 Lite reader handles each resulting word strip.
 
 bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page) {
+    page_diag("Starting");
     if (page) memset(page, 0, sizeof(*page));
-    if (!gray || !page || w < 8 || h < 8 || !search || search_size < 32 * 1024) return false;
+    if (!gray || !page || w < 8 || h < 8 || !search || search_size < 32 * 1024) { page_diag("Invalid input/workspace"); return false; }
     HDBG("HALLER page input=%dx%d search=%u\n", w, h, (unsigned)search_size);
     if (!open_detector()) {
+        page_diag("Detector weights failed");
         wipe(search, search_size);
         return false;
     }
@@ -449,11 +453,13 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     size_t scratch_size = scratch_required(w, h);
     if (scratch_size < SCRATCH_BYTES) scratch_size = SCRATCH_BYTES;
     if (!scratch_size) {
+        page_diag("Scratch sizing failed");
         wipe(search, search_size);
         return false;
     }
     void *scratch = malloc(scratch_size);
     if (!scratch) {
+        page_diag("Scratch allocation failed");
         wipe(search, search_size);
         return false;
     }
@@ -491,15 +497,14 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     hw_ctx ctx = {0};
     if (usable_search < 24 * 1024 ||
         hw_ctx_init(&ctx, &settings, &engine, memo_buffer, sizeof(memo_buffer),
-                    aligned_search, usable_search, scratch, scratch_size))
-        goto done;
+                    aligned_search, usable_search, scratch, scratch_size)) { page_diag("Haller context init"); goto done; }
 #ifdef HALLER_DEBUG
     hw_ctx_callbacks(&ctx, NULL, haller_stage, &ctx);
 #endif
-    if (hw_ctx_photo(&ctx, gray, w, h)) goto done;
+    if (hw_ctx_photo(&ctx, gray, w, h)) { page_diag("Photo preprocessing"); goto done; }
 
     hw_det *d = NULL;
-    if (!detect(&ctx, NULL, scratch, scratch_size, &d)) { HDBG("HALLER full detect failed\n"); goto done; }
+    if (!detect(&ctx, NULL, scratch, scratch_size, &d)) { page_diag("Full detection failed"); HDBG("HALLER full detect failed\n"); goto done; }
     HDBG("HALLER full: word_boxes=%d cards=%d numbers=%d all_boxes=%d reassigned=%d search_left=%u\n",
           d->words.n, d->cards, d->numbers.n, ctx.nboxes, d->reassigned, (unsigned)ctx.search.left);
     int region[4];
@@ -510,7 +515,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, region, scratch, scratch_size, &d)) {
             HDBG("HALLER doc detect failed; retry full\n");
             if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, NULL, scratch, scratch_size, &d))
-                goto done;
+                { page_diag("Document detection failed"); goto done; }
         }
         HDBG("HALLER doc: word_boxes=%d cards=%d numbers=%d all_boxes=%d\n", d->words.n, d->cards, d->numbers.n, ctx.nboxes);
     } else {
@@ -535,6 +540,8 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     // derived from detections on the complete camera image.
 
 done:
+    if (ok) page_diag("OK");
+    else if (!page_diagnostic[0] || !strcmp(page_diagnostic, "Starting")) page_diag("Layout rejected");
     HDBG("HALLER page result=%d words=%d\n", ok, ok ? page->n : 0);
     if (!ok) memset(page, 0, sizeof(*page));
     wipe(&ctx, sizeof(ctx));
