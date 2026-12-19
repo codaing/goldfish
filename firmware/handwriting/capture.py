@@ -25,6 +25,9 @@ Run from firmware/ (page_cli: handwriting/build.sh):
                       each lens position after one Enter; prop board and card so
                       neither moves. Prints a sharpness per position; folders <light>-f<code>
       --issues --sweep-focus 0,200,400,600,800,1000
+                      shoot any page at each focus code without moving it; save still,
+                      zoom and detector boxes, and report the sharpest focus
+      --issues --sweep-focus 0,200,400,600,800,1000
                       shoot an arbitrary page at each focus code without moving it;
                       saves still, zoom and boxes, and reports the sharpest code
   uv run --with pyserial --with pillow python handwriting/capture.py --score
