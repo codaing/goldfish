@@ -452,8 +452,10 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         return false;
     }
 
+    // Use the measured requirement, not a rounded 64 KiB floor. At 240x180
+    // the streaming resampler + network work is about 62.4 KiB; reclaiming
+    // the unused tail gives the Haller map arena another ~3 KiB.
     size_t scratch_size = scratch_required(w, h);
-    if (scratch_size < SCRATCH_BYTES) scratch_size = SCRATCH_BYTES;
     if (!scratch_size) {
         page_diag("Scratch sizing failed");
         wipe(search, search_size);
@@ -466,13 +468,12 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     uint8_t *aligned_search = (uint8_t *)(((uintptr_t)search + 7) & ~(uintptr_t)7);
     const size_t offset = (size_t)(aligned_search - (uint8_t *)search);
     size_t usable_search = search_size > offset ? search_size - offset : 0;
-    const bool shared_workspace = usable_search >= (size_t)SCRATCH_BYTES + 20 * 1024;
+    const bool shared_workspace = usable_search >= scratch_size + 20 * 1024;
     void *scratch = NULL;
     bool allocated_scratch = false;
     if (shared_workspace) {
         usable_search -= SCRATCH_BYTES;
         scratch = aligned_search + usable_search;
-        scratch_size = SCRATCH_BYTES;
         memset(scratch, 0, scratch_size);
     } else {
         scratch = malloc(scratch_size);
