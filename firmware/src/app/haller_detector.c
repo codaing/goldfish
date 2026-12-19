@@ -472,7 +472,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     void *scratch = NULL;
     bool allocated_scratch = false;
     if (shared_workspace) {
-        usable_search -= SCRATCH_BYTES;
+        usable_search -= scratch_size;
         scratch = aligned_search + usable_search;
         memset(scratch, 0, scratch_size);
     } else {
