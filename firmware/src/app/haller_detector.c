@@ -118,6 +118,18 @@ static void detector_map(void *arg, int row, int channel, const float *values) {
     const MapSink *s = &run->sink;
     if (channel == 7) {
         float scaled[DET_W / 2];
+#ifdef HALLER_DEBUG
+        if (row == 0) {
+            float lo = INFINITY, hi = -INFINITY;
+            int bad = 0;
+            for (int x = 0; x < s->width; x++) {
+                if (!isfinite(values[x])) bad++;
+                if (values[x] < lo) lo = values[x];
+                if (values[x] > hi) hi = values[x];
+            }
+            HDBG("HALLER height logits: min=%g max=%g nonfinite=%d first=%g\\n", lo, hi, bad, values[0]);
+        }
+#endif
         for (int x = 0; x < s->width; x++) scaled[x] = values[x] * (float)HEIGHT_FACTOR;
         hw_maps_row(s->maps, row, channel, scaled);
     } else {
@@ -207,6 +219,11 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
             d->frame_at[d->frames++] = at[k];
         }
     if (hw_det_decode(ctx, d)) { HDBG("HALLER detect: decode failed\\n"); return false; }
+    if (d->words.n > 0) {
+        const hw_obox *b = &HW_BOX(ctx, d->words.id[0]);
+        HDBG("HALLER raw word box: id=%d ux=%g uy=%g h=%g a0=%g a1=%g c=%g k=%g\\n",
+             d->words.id[0], b->ux, b->uy, b->h, b->a0, b->a1, b->c, b->k);
+    }
 
     // Number boxes help Haller order the words; no fingerprint/code channels
     // are assigned, so this is the ordinary (not reassigned) detector layout.
