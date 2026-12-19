@@ -725,7 +725,6 @@ static void handle_wallet_payload(QrPayload &p) {
 
 static void handle_confirm_payload(QrPayload &p);
 static bool page_probe(const uint8_t *frame, int w, int h);
-static const char *const SEED_NO_PICTURE = "No picture yet";
 static const char *const SEED_MISSED = "No words found yet";
 static const char *const SEED_CROWDED = "More light, fill the view";   // PAGE_CROWDED
 static const char *seed_miss = SEED_MISSED;   // why the last look found no words
@@ -2493,7 +2492,7 @@ static void page_fail(const char *msg, const char *sub) {
 static bool page_probe(const uint8_t *frame, int w, int h) {
     qrscan_free();
     qr_w = qr_h = 0;
-    seed_miss = SEED_NO_PICTURE;
+    seed_miss = SEED_MISSED;
     if (!frame || w < 8 || h < 8) return false;
 
     uint32_t hist[256] = {};
@@ -2514,11 +2513,9 @@ static bool page_probe(const uint8_t *frame, int w, int h) {
             if (v > hi) hi = v;
         }
 
-    // A quick preview-only prefilter. Pale pencil can occupy well under 1%
-    // of this small frame; the full Haller detector decides after capture.
-    if (hi - lo < 24 || contrast < samples / 1000) return false;
-    seed_miss = SEED_MISSED;
-    return contrast <= samples * 2 / 3;
+    // A quick preview-only prefilter. The page can be small in the view, so
+    // don't require a minimum ink count here; Haller decides after capture.
+    return hi - lo >= 24 && contrast <= samples * 2 / 3;
 }
 
 // Out of memory: which step, and the largest block left (found by trying),
