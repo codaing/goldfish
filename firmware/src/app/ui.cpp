@@ -2498,28 +2498,30 @@ static bool haller_page_start() {
     constexpr int rows_per_band = 32;   // four JPEG MCU rows; 15,360 bytes at 480 px
     const size_t band_n = (size_t)rows_per_band * zw;
     uint8_t *band = (uint8_t *)lv_malloc(band_n);
-    if (!band) return false;
+    jpeg_gray_enc *enc = (jpeg_gray_enc *)lv_malloc(sizeof(jpeg_gray_enc));
+    if (!band || !enc) { if (band) lv_free(band); if (enc) lv_free(enc); return false; }
     bool camera_ok = true;
     const int qualities[] = {90, 80};
     for (int q : qualities) {
-        jpeg_gray_enc enc;
-        jpeg_gray_begin(&enc, zw, zh, q, hl_jpeg, sizeof(ur_dec));
+        secure_zero(enc, sizeof(*enc));
+        jpeg_gray_begin(enc, zw, zh, q, hl_jpeg, sizeof(ur_dec));
         camera_ok = true;
         for (int y0 = 0; y0 < zh; y0 += rows_per_band) {
             const int rows = zh - y0 < rows_per_band ? zh - y0 : rows_per_band;
             if (!platform_camera_band(y0, rows, band)) { camera_ok = false; break; }
             for (int y = 0; y < rows; y += 8) {
                 const int n = rows - y < 8 ? rows - y : 8;
-                jpeg_gray_rows(&enc, band + (size_t)y * zw, zw, n);
+                jpeg_gray_rows(enc, band + (size_t)y * zw, zw, n);
             }
         }
-        if (camera_ok) hl_jpeg_n = jpeg_gray_end(&enc);
-        secure_zero(&enc, sizeof(enc));
+        if (camera_ok) hl_jpeg_n = jpeg_gray_end(enc);
+        secure_zero(enc, sizeof(*enc));
         if (hl_jpeg_n) { hl_jpeg_q = q; break; }
         ur_decoder_reset(&ur_dec);
         if (!camera_ok) break;
     }
     secure_zero(band, band_n);
+    lv_free(enc);
     lv_free(band);
     platform_camera_stop();   // the still remains held; only the high-resolution capture stops
     if (!hl_jpeg_n) { ur_decoder_reset(&ur_dec); return false; }
