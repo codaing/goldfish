@@ -18,6 +18,11 @@ static hw8_reader haller_reader;
 static bool haller_reader_checked, haller_reader_opened;
 static void haller_parallel(void *, void (*job)(void *), void *a, void *b) { platform_parallel(job, a, b); }
 
+__attribute__((weak)) void platform_parallel(void (*fn)(void *), void *a, void *b) {
+    fn(a);
+    fn(b);
+}
+
 static bool haller_open_reader() {
     if (!haller_reader_checked) {
         haller_reader_checked = true;
