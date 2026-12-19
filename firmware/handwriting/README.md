@@ -108,7 +108,8 @@ uv run --with pillow --with numpy python make_sheets.py --fonts data/fonts --out
 Write the `F` cards' words from the sheet's last page by hand. Then, from `firmware/`:
 
 ```bash
-pio run -e camdump      # copy .pio/build/camdump/firmware.uf2 onto the BOOT drive
+pio run -e camdump      # 2-inch board
+pio run -e camdump_3_5  # 3.5-inch board; copy the matching .pio/build/<target>/firmware.uf2
 uv run --with pyserial --with pillow python handwriting/capture.py --light desk-lamp
 ```
 
