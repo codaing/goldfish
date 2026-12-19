@@ -75,6 +75,16 @@ typedef struct InputRows {
     int dst_w, resized_w, resized_h, ox, oy, fill;
 } InputRows;
 
+typedef struct MapSink {
+    hw_maps *maps;
+    int width;
+} MapSink;
+
+typedef struct RunContext {
+    InputRows input;
+    MapSink sink;
+} RunContext;
+
 static void sample_axis(int out, int src, int dst, int *lo, int *hi, uint32_t *frac) {
     int64_t q = (((int64_t)(2 * out + 1) * src) << 15) / dst - 32768;
     if (q <= 0) {
@@ -117,16 +127,6 @@ static int detector_rows(void *arg, int pass, int y, int n, uint8_t *dst) {
     }
     return 0;
 }
-
-typedef struct MapSink {
-    hw_maps *maps;
-    int width;
-} MapSink;
-
-typedef struct RunContext {
-    InputRows input;
-    MapSink sink;
-} RunContext;
 
 static void detector_map(void *arg, int row, int channel, const float *values) {
     const RunContext *run = (const RunContext *)arg;
