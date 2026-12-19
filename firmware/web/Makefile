@@ -14,6 +14,10 @@ FW      := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 DEPS    := $(FW)/.pio/libdeps/sim
 LVGL    := $(DEPS)/lvgl
 WALLY   := $(DEPS)/libwally-core
+HALLER  := $(FW)/lib/haller/native
+HALLER_DEFS := -DHW_LEAN_SEARCH -DHW_BOX_CAPACITY=80 -DHW_MAPS_VALUES=4096 -DHW_LINK_Q=8 -DHW_LINE_MEMOS=1 -DHW_DETECTOR_WIDTH=224 -DHW_DETECTOR_HEIGHT=160 -DHW8_GROUP=2
+HALLER_INCS := -I$(HALLER) -I$(HALLER)/int8
+HALLER_CFLAGS := $(CFLAGS) $(HALLER_DEFS) $(HALLER_INCS) -O2 -ffp-contract=off
 OUT     := $(FW)/.pio/build/web
 OBJ     := $(OUT)/obj
 
@@ -21,15 +25,18 @@ CC      := emcc
 CXX     := em++
 OPT     := -O2
 DEFS    := -DLV_CONF_INCLUDE_SIMPLE -DWALLY_ABI_NO_ELEMENTS
-INCS    := -I$(FW)/include -I$(LVGL) -I$(WALLY)/include -I$(FW)/lib/quirc/src
+INCS    := -I$(FW)/include -I$(LVGL) -I$(WALLY)/include -I$(FW)/lib/quirc/src -I$(HALLER) -I$(HALLER)/int8
 CFLAGS  := $(OPT) $(DEFS) $(INCS) -MMD -MP   # -MMD: a header change rebuilds what includes it
 
-APP_SRC   := $(wildcard $(FW)/src/app/*.cpp $(FW)/src/app/fonts/*.c $(FW)/src/app/images/*.c) $(FW)/src/web/main.cpp
+APP_SRC   := $(wildcard $(FW)/src/app/*.cpp $(FW)/src/app/*.c $(FW)/src/app/fonts/*.c $(FW)/src/app/images/*.c) $(FW)/src/web/main.cpp
+HALLER_SRC := $(wildcard $(HALLER)/hw_*.c) $(HALLER)/handwriting.c $(HALLER)/harness.c $(HALLER)/int8/hw8.c
+WEIGHTS_BIN := $(FW)/.pio/haller/haller-2-board.bin
+WEIGHTS_SRC := $(FW)/src/haller/weights.S
 LVGL_SRC  := $(shell find $(LVGL)/src -name '*.c')
 QUIRC_SRC := $(wildcard $(FW)/lib/quirc/src/*.c)
 WALLY_SRC := $(FW)/lib/wally/wally_amalgamation.c
 
-OBJS := $(patsubst $(FW)/%,$(OBJ)/%.o,$(APP_SRC) $(QUIRC_SRC) $(WALLY_SRC)) \
+OBJS := $(patsubst $(FW)/%,$(OBJ)/%.o,$(APP_SRC) $(QUIRC_SRC) $(WALLY_SRC) $(HALLER_SRC) $(WEIGHTS_SRC)) \
         $(patsubst $(DEPS)/%,$(OBJ)/deps/%.o,$(LVGL_SRC))
 
 LDFLAGS := $(OPT) -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=16MB -sSTACK_SIZE=1MB \
@@ -72,6 +79,17 @@ $(OBJ)/src/app/ui.cpp.o: $(FW)/include/version.h
 $(OBJ)/%.cpp.o: $(FW)/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CFLAGS) -std=gnu++17 -c $< -o $@
+$(OBJ)/src/app/haller_page.c.o: $(FW)/src/app/haller_page.c
+	@mkdir -p $(@D)
+	$(CC) $(HALLER_CFLAGS) -c $< -o $@
+$(OBJ)/lib/haller/native/%.c.o: $(HALLER)/%.c
+	@mkdir -p $(@D)
+	$(CC) $(HALLER_CFLAGS) -c $< -o $@
+$(OBJ)/src/haller/weights.S.o: $(WEIGHTS_SRC) $(WEIGHTS_BIN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DHW8_WEIGHTS_FILE=\\\"$(WEIGHTS_BIN)\\\" -c $< -o $@
+$(WEIGHTS_BIN):
+	cd $(FW) && if command -v uv >/dev/null 2>&1; then uv run --quiet --with numpy python haller/weights.py --out .pio/haller; else python3 haller/weights.py --out .pio/haller; fi
 $(OBJ)/%.c.o: $(FW)/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@

@@ -1,4 +1,6 @@
 #pragma once
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // Haller-2 Lite detects the complete photo, including the document and individual word regions.
@@ -35,10 +37,16 @@ struct Page {
 };
 
 // gray: w x h, one byte per pixel. False if no rows of words were found.
+#ifdef __cplusplus
+extern "C" {
+#endif
 bool page_find(const uint8_t *gray, int w, int h, Page *page);
 // Board path: the caller lends a disposable search arena (the camera still buffer after its
 // preview copy). The arena is wiped before return; the photo must remain valid during the call.
 bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page);
+#ifdef __cplusplus
+}
+#endif
 // The strip of page->words[i], WR_H x WR_W (word_reader.h).
 void page_strip(const uint8_t *gray, const Page *page, int i, uint8_t *strip);
 // The same strip cut from a sharper picture of the same view, `zoom` times
