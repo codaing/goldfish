@@ -2492,7 +2492,7 @@ static void page_fail(const char *msg, const char *sub) {
 static bool page_probe(const uint8_t *frame, int w, int h) {
     qrscan_free();
     qr_w = qr_h = 0;
-    seed_miss = SEED_MISSED;
+    seed_miss = SEED_NO_PICTURE;
     if (!frame || w < 8 || h < 8) return false;
 
     uint32_t hist[256] = {};
@@ -2513,9 +2513,11 @@ static bool page_probe(const uint8_t *frame, int w, int h) {
             if (v > hi) hi = v;
         }
 
-    // A quick preview-only prefilter. Accept either grayscale polarity; Haller
-    // runs the actual full-frame detector on the still after capture.
-    return hi - lo >= 24 && contrast >= samples / 200 && contrast <= samples * 2 / 3;
+    // A quick preview-only prefilter. Pale pencil can occupy well under 1%
+    // of this small frame; the full Haller detector decides after capture.
+    if (hi - lo < 24 || contrast < samples / 1000) return false;
+    seed_miss = SEED_MISSED;
+    return contrast <= samples * 2 / 3;
 }
 
 // Out of memory: which step, and the largest block left (found by trying),

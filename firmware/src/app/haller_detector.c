@@ -35,7 +35,7 @@ static void wipe(void *p, size_t n) {
 
 static hw8_detector detector;
 static bool detector_opened;
-static uint8_t memo_buffer[4096] __attribute__((aligned(16)));
+static uint8_t memo_buffer[512] __attribute__((aligned(16)));
 
 static void haller_parallel(void *, void (*job)(void *), void *a, void *b) {
     haller_parallel_bridge(NULL, job, a, b);
