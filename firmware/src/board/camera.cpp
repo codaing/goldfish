@@ -114,10 +114,10 @@ static enum { CAM_OFF, CAM_FAILED, CAM_IDLE, CAM_BUSY } state = CAM_OFF;
 // of a later frame.
 #define SLOT (CAM_W * OUT_H)
 #ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
-// The 3.5-inch build has 11.9 KB of verified static-RAM headroom. Keep the
-// two camera slots at 86,400 bytes and lend the extra tail to Haller's search
-// arena after the still is taken.
-static uint8_t frame[96 * 1024];
+// The synchronous LCD flush on this target needs only one 16-line draw
+// buffer (display.cpp), freeing another 20 KiB for Haller. Keep the two
+// camera slots at 86,400 bytes; only the still/search arena uses the tail.
+alignas(16) static uint8_t frame[116 * 1024];
 #else
 static uint8_t frame[2 * SLOT];
 #endif

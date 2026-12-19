@@ -69,3 +69,20 @@ def test_haller_rejects_repeated_strokes(hdev, tmp_path):
         "Some words are cut off", "The words are too small",
     )), text
     assert any(action in text for action in ("Retake", "Type words")), text
+
+
+def test_haller_memory_error_reports_stage_and_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
+    d = Device(tmp_path, env={"SIM_HALLER_SMALL_SEARCH": "1"})
+    try:
+        d.tap("Scan")
+        d.show_page(SAMPLES / "handwritten_page_demo.png")
+        d.wait_for(lambda: d.screen == "PAGE_FOUND", ms=30000,
+                   what="Haller to report its constrained search arena")
+        text = d.text()
+        assert "This page needs more memory" in text, text
+        assert "Memory:" in text, text
+        assert "Search " in text and "/1" in text, text
+        assert "Type words" in text, text
+    finally:
+        d.close()

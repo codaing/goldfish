@@ -2384,6 +2384,8 @@ static void page_reading_back_cb(lv_event_t *);
 // reads the page.
 static bool hl_active;          // the page is Haller's: reading, or its words on Check words
 static const char *hl_msg, *hl_sub;   // no words to check: why, on "Not read"
+static const char *hl_last_stage;      // no seed data: last stage before failure
+static char hl_memory_detail[160];
 static haller_status hl_status;
 static haller_line hl_fp;
 static char hl_fp_text[9];
@@ -2455,6 +2457,7 @@ static const char *haller_stage_text(haller_stage s) {
 // Called by the engine during the reading (at most every 0.1 s, and at each
 // stage): the bar and the stage, drawn at once (the reading holds the timer).
 static void haller_progress_cb(const haller_progress *p, void *) {
+    hl_last_stage = haller_stage_text(p->stage);
     if (!hl_bar) return;
     lv_bar_set_value(hl_bar, int(p->fraction * 100), LV_ANIM_OFF);
     lv_label_set_text(hl_stage, haller_stage_text(p->stage));
@@ -2567,6 +2570,11 @@ static void haller_fail(const char *msg, const char *sub) {
 static void haller_page_tick() {
     lv_timer_delete(page_timer);
     page_timer = nullptr;
+    // Neither the QR scanner nor the legacy word reader is needed now.
+    // Release their heap even if the latter did not borrow preview_buf.
+    qrscan_free();
+    word_reader_free();
+    hl_last_stage = nullptr;
     // the picture: the high-resolution band JPEG and the reading's row decoder/band (from the LVGL pool)
     HallerPicture pic = {};
     jpeg_rows *jr = hl_jpeg_n ? (jpeg_rows *)lv_malloc(sizeof(jpeg_rows)) : nullptr;
@@ -2581,18 +2589,20 @@ static void haller_page_tick() {
     void *small_raw = lv_malloc(small_n + 15), *small = (void *)(((uintptr_t)small_raw + 15) & ~(uintptr_t)15);
     haller_result *r = (haller_result *)lv_malloc(sizeof(haller_result));
     // the cache: preview_buf, which nothing shows while this screen is up (the word reader gives it back first)
-    if (word_reader_holds(preview_buf)) word_reader_free();
     uint8_t *memo = preview_buf;
     if (r) memset(r, 0, sizeof(*r));
     HallerUse use = {};
+    size_t search_room = page_room;
 #ifdef SIM_X11
+    // Exercise the real engine's memory failure path in the end-to-end test.
+    if (getenv("SIM_HALLER_SMALL_SEARCH") && search_room > 1024) search_room = 1024;
     lv_mem_monitor_t pool;   // the LVGL pool left during the reading, for the reports
     lv_mem_monitor(&pool);
 #endif
     int err = !jr ? HALLER_ERR_MEMORY
               : !pic.rows ? HALLER_ERR_ARGUMENT
               : !small_raw || !r || !pic.band.p ? HALLER_ERR_MEMORY
-              : haller_page_read(pic, small, {memo, sizeof(preview_buf)}, {page_still, page_room}, haller_progress_cb,
+              : haller_page_read(pic, small, {memo, sizeof(preview_buf)}, {page_still, search_room}, haller_progress_cb,
                                  nullptr, r, &use);
     hl_bar = hl_stage = hl_detail = nullptr;
 #ifdef SIM_X11
@@ -2635,7 +2645,24 @@ static void haller_page_tick() {
         word_n = 0;
     } else if (err == HALLER_ERR_MEMORY) {
         msg = "This page needs more memory than this device has";
-        sub = "Type the words, or retake with only the words in view";
+        // Show the last phase and non-secret counts, not the scanned words.
+        // Buffer usage is an estimate from the bytes written before wiping.
+        const char *step = !jr ? "JPEG decoder allocation"
+                           : !small_raw ? "model/context allocation"
+                           : !r ? "result allocation"
+                           : !pic.band.p ? "JPEG band allocation"
+                           : hl_last_stage ? hl_last_stage
+                           : use.memory_step ? use.memory_step : "reading setup";
+        if (hl_last_stage) {
+            snprintf(hl_memory_detail, sizeof(hl_memory_detail),
+                     "Memory: %s\nWritten/available KiB (est.)\nSearch %u/%u, work %u/%u\nCache %u/%u\nRetake or type the words.",
+                     step, (unsigned)((use.search + 1023) / 1024), (unsigned)(use.search_n / 1024),
+                     (unsigned)((use.scratch + 1023) / 1024), (unsigned)((use.scratch_n + 1023) / 1024),
+                     (unsigned)((use.memo + 1023) / 1024), (unsigned)((use.memo_n + 1023) / 1024));
+        } else {
+            snprintf(hl_memory_detail, sizeof(hl_memory_detail), "Memory: %s\nRetake or type the words.", step);
+        }
+        sub = hl_memory_detail;
     } else if (err == HALLER_OK && r->status != HALLER_NOT_FOUND) {
         msg = "Goldfish takes 12 or 24 words";
         sub = "Type the words";

@@ -64,24 +64,33 @@ static size_t used_both_ends(const uint8_t *p, size_t n) {
 
 int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, HallerBlock search,
                      haller_progress_fn progress, void *user, haller_result *r, HallerUse *use) {
+    memset(use, 0, sizeof(*use));
     static bool int8_open;
     if (!int8_open) {   // the 8-bit networks, once: their arrays in flash
         if (hw8_bench_open(haller_int8_blob, (size_t)(haller_int8_blob_end - haller_int8_blob))) return HALLER_ERR_MODEL;
         int8_open = true;
     }
-    memset(use, 0, sizeof(*use));
     memo = aligned(memo);
     search = aligned(search);
+    use->memo_n = memo.n;
+    use->search_n = search.n;
     if (!small || ((uintptr_t)small & 15) || !memo.p || !search.p) return HALLER_ERR_ARGUMENT;
     uint8_t *model_mem = (uint8_t *)small, *ctx_mem = model_mem + up16(model_bytes());
     haller_model *model;
     int err = haller_model_open(&model, haller_model_blob, (size_t)(haller_model_blob_end - haller_model_blob),
                                 model_mem, model_bytes());
-    if (err < 0) return err;
+    if (err < 0) {
+        if (err == HALLER_ERR_MEMORY) use->memory_step = "model initialization";
+        return err;
+    }
     // the work block, from the heap
     const size_t sn = HALLER_SCRATCH_BYTES;
     void *raw = malloc(sn + 15);
-    if (!raw) return HALLER_ERR_MEMORY;
+    if (!raw) {
+        use->memory_step = "heap scratch allocation";
+        secure_zero(model_mem, model_bytes());
+        return HALLER_ERR_MEMORY;
+    }
     HallerBlock scratch = aligned({(uint8_t *)raw, sn + 15});
     memset(scratch.p, 0, scratch.n);   // cleared first, so that what the reading used can be measured after it
     memset(memo.p, 0, memo.n);
@@ -89,12 +98,14 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
     haller_ctx *ctx;
     err = haller_init_parts(&ctx, model, ctx_mem, haller_ctx_memory_size(), memo.p, memo.n, scratch.p, scratch.n,
                             search.p, search.n);
+    if (err == HALLER_ERR_MEMORY) use->memory_step = "context initialization";
     if (err == HALLER_OK) {
         haller_set_fingerprint(ctx, fingerprint, nullptr);
         err = pic.pixels ? haller_read(ctx, pic.pixels, pic.w, pic.h, pic.w, progress, user, r)
               : pic.rows ? haller_read_rows(ctx, pic.rows, pic.rows_user, pic.w, pic.h, pic.band.p, pic.band.n, progress,
                                             user, r)
                          : HALLER_ERR_ARGUMENT;
+        if (err == HALLER_ERR_MEMORY) use->memory_step = "reading setup";
         use->memo = used_from_start(memo.p, memo.n);
         use->scratch = used_from_start(scratch.p, scratch.n);
         use->search = used_both_ends(search.p, search.n);

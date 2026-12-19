@@ -81,16 +81,19 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *a, uint8_t *px) {
     lv_display_flush_ready(disp);
 }
 
-// The 3.5-inch panel has 1.33x the row width. Use smaller partial
-// buffers there to keep the RP2350B heap budget intact; LVGL flushes the
-// display in smaller strips. Keep the original 2-inch buffers unchanged.
+// flush_cb is synchronous: it calls spi_write_blocking and signals ready
+// before returning. One 16-line buffer is sufficient on the 3.5-inch
+// board, freeing 20 KiB for the handwriting search arena. Leave the
+// original 2-inch configuration alone.
 #ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
-constexpr int DISPLAY_BUF_LINES = 24;
+constexpr int DISPLAY_BUF_LINES = 16;
 #else
 constexpr int DISPLAY_BUF_LINES = 40;
 #endif
 alignas(LV_DRAW_BUF_ALIGN) static uint8_t buf1[LCD_W * DISPLAY_BUF_LINES * 2];
+#ifndef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
 alignas(LV_DRAW_BUF_ALIGN) static uint8_t buf2[LCD_W * DISPLAY_BUF_LINES * 2];
+#endif
 
 lv_display_t *display_init() {
 #ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
@@ -124,6 +127,10 @@ lv_display_t *display_init() {
     lv_display_t *d = lv_display_create(LCD_W, LCD_H);
     lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(d, flush_cb);
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+    lv_display_set_buffers(d, buf1, nullptr, sizeof(buf1), LV_DISPLAY_RENDER_MODE_PARTIAL);
+#else
     lv_display_set_buffers(d, buf1, buf2, sizeof(buf1), LV_DISPLAY_RENDER_MODE_PARTIAL);
+#endif
     return d;
 }
