@@ -69,11 +69,11 @@ static int median_gray(const uint8_t *p, int w, int h, int stride) {
     return 0;
 }
 
-struct InputRows {
+typedef struct InputRows {
     const uint8_t *photo;
     int stride, x0, y0, src_w, src_h;
     int dst_w, resized_w, resized_h, ox, oy, fill;
-};
+} InputRows;
 
 static void sample_axis(int out, int src, int dst, int *lo, int *hi, uint32_t *frac) {
     int64_t q = (((int64_t)(2 * out + 1) * src) << 15) / dst - 32768;
@@ -89,11 +89,6 @@ static void sample_axis(int out, int src, int dst, int *lo, int *hi, uint32_t *f
         *frac = (uint32_t)(q & 0xffff);
     }
 }
-
-struct RunContext {
-    InputRows input;
-    MapSink sink;
-};
 
 static int detector_rows(void *arg, int pass, int y, int n, uint8_t *dst) {
     (void)pass;
@@ -123,10 +118,15 @@ static int detector_rows(void *arg, int pass, int y, int n, uint8_t *dst) {
     return 0;
 }
 
-struct MapSink {
+typedef struct MapSink {
     hw_maps *maps;
     int width;
-};
+} MapSink;
+
+typedef struct RunContext {
+    InputRows input;
+    MapSink sink;
+} RunContext;
 
 static void detector_map(void *arg, int row, int channel, const float *values) {
     const RunContext *run = (const RunContext *)arg;
@@ -204,10 +204,10 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     return true;
 }
 
-struct Extent {
+typedef struct Extent {
     double xmin, xmax, ymin, ymax;
     int points;
-};
+} Extent;
 
 static void add_extent(Extent *e, const hw_det *d, double u, double v) {
     double x, y;

@@ -19,7 +19,7 @@
 
 #define PAGE_MAX_WORDS 160
 
-struct PageWord {
+typedef struct PageWord {
     float u0, u1, v0, v1;   // the word's box along the tilt (u across, v down)
     float u_text;           // where its letters start: u0 without a row number joined in front
     int column;             // column group when known; Haller's flattened layouts use 0
@@ -27,14 +27,14 @@ struct PageWord {
     bool unsure;            // as narrow as a stray, kept for a short word that reaches up and down ("day"): a word only if read
     bool edge;              // every letter is next to the table round the page: a corner if short, kept only in a column
     bool apart;             // off the columns, not on a row of theirs (a title, a note): after them in reading order
-};
+} PageWord;
 
-struct Page {
+typedef struct Page {
     int w, h;
     float cos_a, sin_a;     // tilt: u = x cos + y sin, v = -x sin + y cos
     int n;
     PageWord words[PAGE_MAX_WORDS];
-};
+} Page;
 
 // gray: w x h, one byte per pixel. False if no rows of words were found.
 #ifdef __cplusplus
