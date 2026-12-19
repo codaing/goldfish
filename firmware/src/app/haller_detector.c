@@ -521,7 +521,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     if (hw_ctx_photo(&ctx, gray, w, h)) { page_diag("Photo preprocessing"); goto done; }
 
     hw_det *d = NULL;
-    if (!detect(&ctx, NULL, scratch, scratch_size, &d)) { page_diag("Full detection failed"); HDBG("HALLER full detect failed\n"); goto done; }
+    if (!detect(&ctx, NULL, scratch, scratch_size, &d)) { HDBG("HALLER full detect failed: %s\n", page_diagnostic); goto done; }
     HDBG("HALLER full: word_boxes=%d cards=%d numbers=%d all_boxes=%d reassigned=%d search_left=%u\n",
           d->words.n, d->cards, d->numbers.n, ctx.nboxes, d->reassigned, (unsigned)ctx.search.left);
     int region[4];
@@ -530,9 +530,9 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         // Haller's own two-stage flow: first locate the document in the full
         // photo, then run the detector again on that region at higher scale.
         if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, region, scratch, scratch_size, &d)) {
-            HDBG("HALLER doc detect failed; retry full\n");
+            HDBG("HALLER doc detect failed: %s; retry full\n", page_diagnostic);
             if (hw_ctx_photo(&ctx, gray, w, h) || !detect(&ctx, NULL, scratch, scratch_size, &d))
-                { page_diag("Document detection failed"); goto done; }
+                goto done;
         }
         HDBG("HALLER doc: word_boxes=%d cards=%d numbers=%d all_boxes=%d\n", d->words.n, d->cards, d->numbers.n, ctx.nboxes);
     } else {
