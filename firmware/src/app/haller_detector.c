@@ -458,6 +458,36 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
         for (int j = 0; j < 4; j++) x += q[2 * j] * 0.25, y += q[2 * j + 1] * 0.25;
         cu[i] = x * c + y * s;
         cv[i] = -x * s + y * c;
+    }
+
+    // If Haller's optional column search could not finish, recover the common
+    // two-column seed layout from the largest horizontal gap between word centres.
+    if (!mapped && count >= 10) {
+        for (int i = 0; i < count; i++) members[i] = i;
+        for (int i = 1; i < count; i++)
+            for (int j = i; j > 0 && cu[members[j]] < cu[members[j - 1]]; j--) {
+                const int tmp = members[j]; members[j] = members[j - 1]; members[j - 1] = tmp;
+            }
+        for (int i = 1; i < count; i++)
+            gaps[i - 1] = ordered_gaps[i - 1] = cu[members[i]] - cu[members[i - 1]];
+        for (int i = 1; i < count - 1; i++)
+            for (int j = i; j > 0 && ordered_gaps[j] < ordered_gaps[j - 1]; j--) {
+                const double tmp = ordered_gaps[j]; ordered_gaps[j] = ordered_gaps[j - 1]; ordered_gaps[j - 1] = tmp;
+            }
+        const double typical = ordered_gaps[(count - 2) / 2];
+        double largest = 0;
+        int split = -1;
+        for (int i = 1; i < count; i++)
+            if (gaps[i - 1] > largest) largest = gaps[i - 1], split = i;
+        if (split >= 4 && count - split >= 4 && largest > 2.0 * typical) {
+            for (int i = 0; i < count; i++) column_of[members[i]] = i < split ? 0 : 1;
+            mapped = true;
+            ncols = 2;
+        }
+    }
+    memset(col_u, 0, HW_BOX_CAPACITY * sizeof(double));
+    memset(col_n, 0, HW_BOX_CAPACITY * sizeof(int));
+    for (int i = 0; i < count; i++) {
         const int col = mapped ? column_of[i] : 0;
         col_u[col] += cu[i];
         col_n[col]++;
