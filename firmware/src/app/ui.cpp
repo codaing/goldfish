@@ -789,7 +789,7 @@ static int steady_step() {
 static bool page_watch(const uint8_t *frame, int w, int h) {
     uint32_t now = lv_tick_get();
     int diff = steady_step();
-    if (diff < 0) { steady_since = now; return false; }
+    if (diff < 0) { steady_since = now; page_armed = true; return false; }
     if (diff > STEADY_DIFF) page_armed = true;
     if (diff > STEADY_DIFF && !qrscan_finders()) view_moved = true;
     if (diff > STEADY_DIFF || qrscan_finders()) { steady_since = now; hold_missed = false; return false; }

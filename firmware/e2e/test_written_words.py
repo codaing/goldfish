@@ -253,4 +253,4 @@ def test_many_marks_are_not_mistaken_for_words(dev, tmp_path):
     dev.show_page(path)
     dev.wait_for(lambda: dev.screen == "PAGE_FOUND", ms=8000, what="Haller to reject the repeated strokes")
     assert "No words found" in dev.text(), dev.text()
-    assert "Retake" in dev.texts(), dev.text()
+    assert any("Retake" in t for t in dev.texts()), dev.text()
