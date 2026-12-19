@@ -50,7 +50,7 @@ All paths are relative to `firmware/`.
 | `haller/weights.py` | downloads, checks and converts the weights (below) |
 | `haller/pio_weights.py` | PlatformIO pre-build script of the env `haller_selftest`: makes the weights at build time |
 | `haller/selftest/` | self test of the networks, shared by the computer, QEMU and board builds; `expected.txt` holds its hashes |
-| `src/haller_selftest/`, env `haller_selftest` | the self test as a board program |
+| `src/haller_selftest/`, envs `haller_selftest` and `haller_selftest_3_5` | the self test as a board program, with the matching panel driver and visible progress screen |
 | `haller/tests/` | tests run on a computer |
 | `haller/comparison/` | a script that runs Goldfish's word reader and Haller-2 lite on the same pictures ([README](comparison/README.md)) |
 
@@ -92,16 +92,19 @@ haller/selftest/run_qemu.sh                     # builds, runs under QEMU, compa
 On the board:
 
 ```bash
-pio run -e haller_selftest                      # makes the weights, builds the test program
+pio run -e haller_selftest                      # 2-inch RP2350-Touch-LCD-2
+pio run -e haller_selftest_3_5                  # 3.5-inch RP2350-Touch-LCD-3.5-C
 ```
 
-This replaces the signer on the board until you flash the signer again. Hold BOOT while plugging the
-board in, copy `.pio/build/haller_selftest/firmware.uf2` to the drive that appears, and let it reboot. The program
-runs the networks immediately on one core, then on both; it does not wait for USB serial to be opened. It buffers
-the short report and sends it when a serial monitor connects (up to 15 seconds after the test finishes). The report
-contains the hash lines of `haller/selftest/expected.txt`, the work size and the time of each step. The same hashes
-as `expected.txt` mean that the board computes the same bits as the computer. To go back to the signer, build it
-with `pio run` and copy `.pio/build/rp2350_touch_lcd_2/firmware.uf2` the same way.
+**Choose the firmware for the exact board model.** These are different pin maps and panel controllers; the
+2-inch UF2 is not interchangeable with the 3.5-inch board's UF2. Each build includes the matching LCD driver
+and backlight, and shows startup, per-test progress, and PASS/FAIL on the screen. This replaces the signer until
+you flash it again. Hold BOOT while plugging in the board, copy the matching
+`.pio/build/<target>/firmware.uf2` to the drive that appears, and let it reboot. The test runs without needing
+a USB serial monitor; its hash report is sent if a serial monitor connects within 15 seconds after the tests
+finish. The same hashes as `haller/selftest/expected.txt` mean that the board computes the same bits as the
+computer. To restore the signer, build the matching production target (`rp2350_touch_lcd_2` or
+`rp2350_touch_lcd_3_5`) and flash its UF2 the same way.
 
 ## Licenses
 
