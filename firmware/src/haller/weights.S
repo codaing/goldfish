@@ -21,3 +21,6 @@ hw8_weights_end:
     .size haller_model_blob, haller_model_blob_end - haller_model_blob
     .size haller_int8_blob, haller_int8_blob_end - haller_int8_blob
     .size hw8_weights, hw8_weights_end - hw8_weights
+    .size haller_model_blob_end, 0
+    .size haller_int8_blob_end, 0
+    .size hw8_weights_end, 0
