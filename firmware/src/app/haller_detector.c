@@ -250,9 +250,10 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
              d->words.id[0], b->ux, b->uy, b->h, b->a0, b->a1, b->c, b->k);
     }
 
-    // Number boxes help Haller order the words; no fingerprint/code channels
-    // are assigned, so this is the ordinary (not reassigned) detector layout.
-    d->reassigned = ctx->e->channels[HW_CH_FINGERPRINT] >= 0;
+    // Goldfish uses Haller's word geometry and its own BIP39 reader, not the
+    // optional fingerprint/code line recognizers. Mark this Haller-2 detector
+    // as reassigned for the layout engine while leaving those line maps empty.
+    d->reassigned = true;
     ctx->det = d;
     *out = d;
     return true;
@@ -530,12 +531,12 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     engine.channels[HW_CH_HEIGHT] = 7;
     engine.channels[HW_CH_CARD_KERNEL] = 8;
     engine.channels[HW_CH_LINK] = -1;
-    // Haller-2 detector map indices from the pinned haller-weights.json manifest.
-    // These three line maps are required by Haller's layout engine: their presence
-    // marks this as the reassigned Haller-2 detector (not the older Haller-1 path).
-    engine.channels[HW_CH_FINGERPRINT] = 3;
-    engine.channels[HW_CH_CODE] = 4;
-    engine.channels[HW_CH_OTHER_TEXT] = 5;
+    // Goldfish reviews BIP39 words itself; it does not use Haller's optional
+    // fingerprint, Word Check Code, or other-text recognizers. The detector
+    // adapter marks its Haller-2 output as reassigned after decoding.
+    engine.channels[HW_CH_FINGERPRINT] = -1;
+    engine.channels[HW_CH_CODE] = -1;
+    engine.channels[HW_CH_OTHER_TEXT] = -1;
     engine.height_factor = 1.0;
     static hw_network layout_net = {0};
     layout_net.classes = 38;
@@ -577,7 +578,7 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
     hw_layout layout = {0};
     hw_not_found not_found = {0};
     const int layout_status = hw_find_words(&ctx, 0, 0, &layout, &not_found);
-    HDBG("HALLER full layout status=%d words=%d variants=%d orders=%d complete=%d search_left=%u\n",
+    HDBG("HALLER full layout status=%d words=%d variants=%d orders=%d complete=%d search_left=%u failed=%d\n",
          layout_status, layout.count, layout.variants, layout.orders.n, layout.complete, (unsigned)ctx.search.left,
          ctx.search.failed);
     if (layout_status > 0)
