@@ -331,15 +331,24 @@ static void test_page_on_dark_table() {
     TEST_ASSERT_TRUE(page_find(low, W, H, &page));
     static uint8_t strips[PAGE_MAX_WORDS][WR_H * WR_W];
     int on_table = 0;
+    float left = W, right = 0;
     for (int i = 0; i < page.n; i++) {
         float xy[8];
         page_corners(&page, i, xy);
         on_table += fminf(fminf(xy[1], xy[3]), fminf(xy[5], xy[7])) < H / 20;   // reaches into the band
+        for (int k = 0; k < 4; k++) {
+            left = fminf(left, xy[2 * k]);
+            right = fmaxf(right, xy[2 * k]);
+        }
         page_strip_band(hi, 0, H * Z, Z, 0, 0, &page, i, strips[i]);
     }
     int offered = read_in_order(&strips[0][0], page.n);
     printf("page on a dark table: %d words found, %d on the table, %d read\n", page.n, on_table, offered);
     TEST_ASSERT_EQUAL(0, on_table);
+    // The synthetic page occupies 80% of the full camera width. Words at both
+    // sides must survive Haller's full-frame coordinate mapping.
+    TEST_ASSERT_LESS_THAN(W / 4, left);
+    TEST_ASSERT_GREATER_THAN(3 * W / 4, right);
     TEST_ASSERT_GREATER_OR_EQUAL(19, offered);
     free(low);
     free(hi);

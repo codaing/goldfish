@@ -253,7 +253,7 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
     double q[8];
     Extent e = {0, 0, 0, 0, 0};
     for (int i = 0; i < d->words.n; i++) {
-        const hw_obox *b = &ctx->boxes[d->words.id[i]];
+        const hw_obox *b = &HW_BOX(ctx, d->words.id[i]);
         if (b->score <= 0) continue;
         hw_box_quad(b, zero, q);
         for (int j = 0; j < 4; j++) add_extent(&e, d, q[2 * j], q[2 * j + 1]);
@@ -281,14 +281,14 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
 
     if (d->reassigned) {
         for (int i = 0; i < d->numbers.n; i++) {
-            const hw_obox *b = &ctx->boxes[d->numbers.id[i]];
+            const hw_obox *b = &HW_BOX(ctx, d->numbers.id[i]);
             if (b->score <= 0) continue;
             hw_box_quad(b, zero, q);
             for (int j = 0; j < 4; j++) add_extent(&e, d, q[2 * j], q[2 * j + 1]);
         }
         for (int r = HW_LINE_FINGERPRINT; r <= HW_LINE_CODE; r++)
             for (int i = 0; i < d->lines[r].n; i++) {
-                hw_box_quad(&ctx->boxes[d->lines[r].id[i]], zero, q);
+                hw_box_quad(&HW_BOX(ctx, d->lines[r].id[i]), zero, q);
                 for (int j = 0; j < 4; j++) add_extent(&e, d, q[2 * j], q[2 * j + 1]);
             }
     }
@@ -314,7 +314,7 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
 static bool box_quad_photo(hw_ctx *ctx, const hw_det *d, int box, double q[8]) {
     const double zero[3] = {0, 0, 0};
     double mapq[8];
-    hw_box_quad(&ctx->boxes[box], zero, mapq);
+    hw_box_quad(&HW_BOX(ctx, box), zero, mapq);
     for (int j = 0; j < 4; j++)
         hw_to_photo(d, mapq[2 * j], mapq[2 * j + 1], &q[2 * j], &q[2 * j + 1]);
     return true;
