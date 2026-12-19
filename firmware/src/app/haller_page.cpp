@@ -342,7 +342,7 @@ static bool page_from_layout(const hw_layout *layout, const hw_settings *setting
 
 static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *page) {
     hw_cols columns = {};
-    if (hw_word_columns(ctx, &d->words, &columns) <= 0) return false;
+    if (hw_word_columns(ctx, &d->words, &columns) < 0) return false;
     const int count = hw_word_count(&columns);
     if (count <= 0 || count > PAGE_MAX_WORDS || count > HW_BOX_CAPACITY) return false;
     hw_orders orders = {};

@@ -11,7 +11,7 @@ firmware now runs Haller's int8 detector over the complete camera picture, refin
 region when useful, and uses Haller's layout engine to group and order the word regions. Haller-2 Lite then reads
 each word strip. Goldfish's camera/display drivers, word-review UI, BIP39 word list, checksum validation and seed
 construction remain in place. Haller's page-level fingerprint and Word Check Code reading paths are not enabled;
-Goldfish continues to review and validate the resulting words itself.
+Goldfish continues to review and validate the resulting words.
 
 ## Status
 
