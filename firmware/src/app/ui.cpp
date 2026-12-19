@@ -2229,14 +2229,16 @@ static lv_obj_t *word_box(lv_obj_t *scr, int i) {
         x0 = fminf(x0, xy[2 * k]); x1 = fmaxf(x1, xy[2 * k]);
         y0 = fminf(y0, xy[2 * k + 1]); y1 = fmaxf(y1, xy[2 * k + 1]);
     }
-    int bx = int(x0 * PREV_W / page_w) - 1, by = int(y0 * PREV_H / page_h) - 1;
+    int bx = (W - PREV_VIEW_W) / 2 + int(x0 * PREV_VIEW_W / page_w) - 1;
+    int by = int(y0 * PREV_VIEW_H / page_h) - 1;
     lv_obj_t *o = lv_obj_create(scr);
     lv_obj_remove_style_all(o);
     lv_obj_add_style(o, &box_style, 0);
     if (page.words[cands[i].piece].guessed) lv_obj_add_style(o, &gap_style, 0);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(o, bx, BAR + by);
-    lv_obj_set_size(o, int(x1 * PREV_W / page_w) + 2 - bx, int(y1 * PREV_H / page_h) + 2 - by);
+    lv_obj_set_size(o, (W - PREV_VIEW_W) / 2 + int(x1 * PREV_VIEW_W / page_w) + 2 - bx,
+                   int(y1 * PREV_VIEW_H / page_h) + 2 - by);
     return o;
 }
 
@@ -2261,8 +2263,8 @@ bool ui_page_read() {
     lv_obj_t *taken = lv_obj_create(lv_obj_get_screen(preview_img));   // Scan seed, even mid fade-in
     lv_obj_remove_style_all(taken);
     lv_obj_remove_flag(taken, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_pos(taken, 0, BAR);
-    lv_obj_set_size(taken, PREV_W, PREV_H);
+    lv_obj_set_pos(taken, (W - PREV_VIEW_W) / 2, BAR);
+    lv_obj_set_size(taken, PREV_VIEW_W, PREV_VIEW_H);
     lv_obj_set_style_bg_color(taken, BG, 0);
     lv_obj_set_style_bg_opa(taken, LV_OPA_40, 0);
     lv_obj_set_style_border_color(taken, ACCENT, 0);
