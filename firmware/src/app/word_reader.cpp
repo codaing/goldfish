@@ -8,6 +8,12 @@
 #include "seed_create.h"
 #include "seedqr.h"
 #include "word_model.h"
+#ifdef HW8_WORD_READER
+extern "C" {
+#include "hw8.h"
+}
+extern "C" const uint8_t hw8_weights[], hw8_weights_end[];
+#endif
 
 static_assert(WM_H == WR_H && WM_W == WR_W && WM_T == WR_T && WM_C == WR_C, "word_model.h doesn't match");
 
@@ -32,6 +38,21 @@ static_assert(BUF_A >= LAYER(1, 32, 192) && BUF_A >= STEPS(WM_B4_CO) && BUF_B >=
 static_assert(sizeof(int16_t) * BUF_A <= WR_LEND_BYTES, "WR_LEND_BYTES too small");
 static int16_t *buf_a, *buf_b;
 static bool a_lent;   // buf_a is the caller's memory, not the heap's
+#ifdef HW8_WORD_READER
+static hw8_reader haller_reader;
+static bool haller_reader_checked, haller_reader_opened;
+static void haller_parallel(void *, void (*job)(void *), void *a, void *b) { platform_parallel(job, a, b); }
+static bool haller_open_reader() {
+    if (!haller_reader_checked) {
+        haller_reader_checked = true;
+        haller_reader_opened = hw8_open(hw8_weights, (size_t)(hw8_weights_end - hw8_weights), nullptr,
+                                         &haller_reader) == HW8_OK && haller_reader.classes == 37 &&
+                                  hw8_reader_frames(WR_W) == WR_T;
+        if (haller_reader_opened) hw8_set_parallel(haller_parallel, nullptr);
+    }
+    return haller_reader_opened;
+}
+#endif
 
 bool word_reader_init(void *lend) {
     if (buf_a && buf_b) return true;
@@ -42,6 +63,10 @@ bool word_reader_init(void *lend) {
     a_lent = lend != nullptr;
     buf_a = a_lent ? (int16_t *)lend : (int16_t *)malloc(sizeof(int16_t) * BUF_A);
     if (!buf_a || !buf_b) { word_reader_free(); return false; }
+#ifdef HW8_WORD_READER
+    // If Haller weights or workspace are unavailable, the original reader remains usable.
+    haller_open_reader();
+#endif
     return true;
 }
 
@@ -489,6 +514,92 @@ static int decode_top(const float *logp, bool (*allowed)(int), int want, int *wo
     return n;
 }
 
+#ifdef HW8_WORD_READER
+// Haller consumes an ink map (0 paper, 255 ink). Goldfish's cropper gives a
+// 32x192 grayscale strip; map it with the same robust paper/ink percentiles as
+// the original reader, scaled to the int8 model's 8-bit input.
+static void haller_ink_strip(const uint8_t *gray, uint8_t *ink) {
+    static uint16_t hist[256];
+    const int n = WR_H * WR_W;
+    memset(hist, 0, sizeof(hist));
+    for (int i = 0; i < n; i++) hist[255 - gray[i]]++;
+    const int64_t paper2 = kth(hist, n / 2 - 1) + kth(hist, n / 2);
+    const int64_t lo = kth(hist, 6081), hi = kth(hist, 6082);
+    int64_t top200 = 2 * (lo * 100 + 57 * (hi - lo)) - 100 * paper2;
+    if (top200 < 16 * 200) top200 = 16 * 200;
+    for (int i = 0; i < n; i++) {
+        const int64_t inverted = 255 - gray[i];
+        const int64_t num = (2 * inverted - paper2) * 100 * 4096;
+        int64_t q = floor_div(2 * num + top200, 2 * top200);
+        if (q < 0) q = 0;
+        if (q > 4096) q = 4096;
+        ink[i] = (uint8_t)((q * 255 + 2048) / 4096);
+    }
+    secure_zero(hist, sizeof(hist));
+}
+
+static_assert(((sizeof(Decoder) + 3) & ~(size_t)3) + WR_H * WR_W +
+                  sizeof(float) * 37 * WR_T <= sizeof(int16_t) * BUF_A,
+              "Haller input and logits must fit beside the CTC decoder in the existing lent buffer");
+
+static bool haller_word_read(const uint8_t *strip, bool (*allowed)(int), WordResult *out) {
+    out->word = -1;
+    out->margin = 0;
+    if (!buf_a || !buf_b || !haller_open_reader()) return false;
+    const size_t work_size = hw8_reader_work_size(&haller_reader, WR_W);
+    if (!work_size || work_size > sizeof(int16_t) * BUF_B) return false;
+
+    uint8_t *scratch = (uint8_t *)buf_a + ((sizeof(Decoder) + 3) & ~(size_t)3);
+    uint8_t *ink = scratch;
+    float *logits = (float *)(scratch + WR_H * WR_W);
+    haller_ink_strip(strip, ink);
+    const int frames = hw8_reader_logits(&haller_reader, ink, WR_W, buf_b, sizeof(int16_t) * BUF_B, logits);
+    if (frames != WR_T) {
+        secure_zero(ink, WR_H * WR_W);
+        secure_zero(logits, sizeof(float) * 37 * WR_T);
+        return false;
+    }
+
+    // hw8 returns class-major raw logits (37 classes x 48 frames). Convert to
+    // the time-major log-softmax 39-class layout of Goldfish's BIP39 CTC
+    // decoder. Haller has no '.' or ')' classes, so those remain impossible.
+    float *logp = (float *)buf_b;
+    for (int t = 0; t < WR_T; t++) {
+        float mx = logits[t];
+        for (int c = 1; c < 37; c++) if (logits[c * WR_T + t] > mx) mx = logits[c * WR_T + t];
+        if (!isfinite(mx)) {
+            secure_zero(ink, WR_H * WR_W);
+            secure_zero(logits, sizeof(float) * 37 * WR_T);
+            return false;
+        }
+        float sum = 0;
+        for (int c = 0; c < 37; c++) sum += expf(logits[c * WR_T + t] - mx);
+        const float lse = mx + logf(sum);
+        for (int c = 0; c < 37; c++) logp[t * WR_C + c] = logits[c * WR_T + t] - lse;
+        logp[t * WR_C + 37] = NO_SCORE;
+        logp[t * WR_C + 38] = NO_SCORE;
+    }
+
+    int words[2];
+    float scores[2];
+    const int count = decode_top(logp, allowed, 2, words, scores);
+    if (count > 0) {
+        out->word = words[0];
+        out->margin = scores[0] - (count > 1 ? scores[1] : NO_SCORE);
+    }
+    secure_zero(logp, sizeof(float) * WR_T * WR_C);
+    secure_zero(ink, WR_H * WR_W);
+    secure_zero(logits, sizeof(float) * 37 * WR_T);
+    return out->word >= 0 && out->margin >= WR_MIN_MARGIN;
+}
+
+bool word_reader_haller_available() {
+    if (!haller_open_reader()) return false;
+    const size_t n = hw8_reader_work_size(&haller_reader, WR_W);
+    return n && n <= sizeof(int16_t) * BUF_B;
+}
+#endif
+
 void word_reader_decode(const float *logp, bool (*allowed)(int), WordResult *out) {
     out->word = -1;
     out->margin = 0;
@@ -515,6 +626,13 @@ bool word_reader_read(const uint8_t *strip, bool (*allowed)(int), WordResult *ou
     out->word = -1;
     out->margin = 0;
     if (!buf_a) return false;
+#ifdef HW8_WORD_READER
+    // Haller is the primary board reader. If it cannot produce a confident
+    // BIP39 word (or its workspace does not fit), fall back to Goldfish's model.
+    if (haller_word_read(strip, allowed, out)) return true;
+    out->word = -1;
+    out->margin = 0;
+#endif
     float *logp = (float *)buf_b;   // free once the network is done with it (see word_reader_logp)
     static_assert(sizeof(float) * WR_T * WR_C <= sizeof(int16_t) * BUF_B, "logp doesn't fit in buf_b");
     word_reader_logp(strip, logp, nullptr);

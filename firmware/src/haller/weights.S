@@ -1,4 +1,4 @@
-/* the board weights blob, kept in flash and read in place (aligned, as hw8_open needs) */
+/* Shared Haller-2 Lite weights, stored in flash and opened in place. */
     .section .rodata.hw8_weights, "a"
     .balign 16
     .global hw8_weights, hw8_weights_end

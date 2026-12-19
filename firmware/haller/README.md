@@ -6,14 +6,16 @@ fingerprint or a Word Check Code written on the same page. Haller-2 is its curre
 handwritten words with its own word reader; this folder and `lib/haller/` are an experiment to see whether Haller-2
 can run on the Goldfish board (Waveshare RP2350-Touch-LCD-2: RP2350A, 520 KB of SRAM, no PSRAM, 16 MB of flash).
 
-"Haller-2 lite" is Haller-2 with 8-bit integer networks and memory-saving options in the engine, so that it fits
-in the memory a microcontroller can spare. Nothing here is used by the signer firmware: the Goldfish word reader is
-unchanged and the signer builds to the same binary as before. It is proposed to the Goldfish project as a
-draft pull request; nothing is merged.
+"Haller-2 lite" is Haller-2 with 8-bit integer networks and memory-saving options in the engine. The board
+firmware now uses its int8 reader as the first-choice recognizer for each 32x192 word strip in Scan Seed. Goldfish's
+existing page detector, word-review UI, BIP39 word list, checksum validation and seed construction remain in place.
+If Haller's model/workspace is unavailable or its best word does not clear the existing confidence margin, the
+original Goldfish reader handles that strip instead. The full Haller page detector/layout/search engine is not part
+of this integration.
 
 ## Status
 
-Not yet run on a real board. Where each statement comes from:
+The int8 detector and reader self-test has now been run on a physical Waveshare board; the four detector/reader output hashes matched the published reference in both one-core and two-core modes. This verifies the network kernels, not camera handwriting accuracy. Where each statement comes from:
 
 - **Same bits on the computer and on a Cortex-M33** (tested here, `haller/selftest/`): the 8-bit detector and
   reader give the same output bits on a computer and on an emulated Cortex-M33 (QEMU, machine `mps2-an505`, with the
@@ -35,8 +37,7 @@ Not yet run on a real board. Where each statement comes from:
   pages. Gathering a few buffers that are idle during a reading into one block would be enough for about 90 % of
   the pages of my test sets; the rest needs a mode of the engine that stops cleanly and lets the user type the
   words, which is not written yet.
-- **Not done yet**: the rest of the engine (layout, decoding, search) built for the board; the reading screen and
-  the camera flow; any change to the signer firmware; tests on a real board.
+- **Still not done**: Haller's own page detector, layout, page-level search and fingerprint/Word Check Code flow are not used by Goldfish. Goldfish continues to find and crop the page's words, then Haller-2 Lite reads each crop. Camera handwriting accuracy and the fallback threshold still need validation on public/synthetic page fixtures and on-device camera captures.
 
 ## Layout
 
@@ -45,11 +46,12 @@ All paths are relative to `firmware/`.
 | Path | What it is |
 |---|---|
 | `lib/haller/native/` | the Haller engine, copied unchanged from [seedsigner-haller](https://github.com/haller-project/seedsigner-haller), branch `haller-2-lite` (`lib/haller/SOURCE`) |
-| `lib/haller/library.json` | PlatformIO library: only the 8-bit networks (`native/int8/hw8.c`) are built for now |
+| `lib/haller/library.json` | PlatformIO library: the 8-bit networks (`native/int8/hw8.c`) used by the signer and self-test |
 | `haller/vendor.sh` | makes the copy and records the git tree id of the copied directory |
 | `haller/weights.py` | downloads, checks and converts the weights (below) |
 | `haller/pio_weights.py` | PlatformIO pre-build script of the env `haller_selftest`: makes the weights at build time |
 | `haller/selftest/` | self test of the networks, shared by the computer, QEMU and board builds; `expected.txt` holds its hashes |
+| `src/haller/weights.S` | shared, flash-resident Haller-2 Lite weights for the signer and self-test |
 | `src/haller_selftest/`, envs `haller_selftest` and `haller_selftest_3_5` | the self test as a board program, with the matching panel driver and visible progress screen |
 | `haller/tests/` | tests run on a computer |
 | `haller/comparison/` | a script that runs Goldfish's word reader and Haller-2 lite on the same pictures ([README](comparison/README.md)) |
@@ -92,8 +94,11 @@ haller/selftest/run_qemu.sh                     # builds, runs under QEMU, compa
 On the board:
 
 ```bash
-pio run -e haller_selftest                      # 2-inch RP2350-Touch-LCD-2
-pio run -e haller_selftest_3_5                  # 3.5-inch RP2350-Touch-LCD-3.5-C
+pio test -e test_haller                       # synthetic native adapter smoke test
+pio run -e rp2350_touch_lcd_2                  # signer with Haller-2 Lite word reader
+pio run -e rp2350_touch_lcd_3_5                # 3.5-inch signer with Haller-2 Lite word reader
+pio run -e haller_selftest                     # 2-inch int8 kernel self-test
+pio run -e haller_selftest_3_5                 # 3.5-inch int8 kernel self-test
 ```
 
 **Choose the firmware for the exact board model.** These are different pin maps and panel controllers; the
