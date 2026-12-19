@@ -176,7 +176,7 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     const int x1 = region ? region[2] : ctx->pw;
     const int y1 = region ? region[3] : ctx->ph;
     const int pw = x1 - x0, ph = y1 - y0;
-    if (pw < 8 || ph < 8) return false;
+    if (pw < 8 || ph < 8) { page_diag("Detect region too small"); return false; }
 
     const double s0 = DET_W * ph < DET_H * pw ? (double)DET_W / pw : (double)DET_H / ph;
     const double s1 = DET_H * ph < DET_W * pw ? (double)DET_H / pw : (double)DET_W / ph;
@@ -192,7 +192,7 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     const int mh = height / 2, mw = width / 2;
 
     const size_t need = hw8_detector_work_size(&detector, height, width, NULL);
-    if (!need) { HDBG("HALLER detect: no network work size\n"); return false; }
+    if (!need) { page_diag("Detector work size zero"); HDBG("HALLER detect: no network work size\n"); return false; }
 
     hw_arena arena = hw_arena_of(work, work_size);
     const size_t rs_size = hw_resample_stream_size(pw, ph, rw, rh, 0);
@@ -200,6 +200,7 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     uint8_t *line = (uint8_t *)hw_take(&arena, (size_t)rw);
     void *detector_work = hw_take(&arena, need + 8);
     if (arena.failed || !rs_work || !line || !detector_work) {
+        snprintf(page_diagnostic, sizeof(page_diagnostic), "Scratch short %u/%u", (unsigned)work_size, (unsigned)(rs_size + need));
         HDBG("HALLER detect: scratch short size=%u need=%u resample=%u\n", (unsigned)work_size, (unsigned)need, (unsigned)rs_size);
         return false;
     }
@@ -208,12 +209,13 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     memset(&rows, 0, sizeof(rows));
     if (hw_resample_stream_init(&rows.resampler, ctx->photo + (size_t)y0 * ctx->pw + x0,
                                 pw, ph, ctx->pw, rw, rh, 0, rs_work)) {
+        page_diag("Resampler init failed");
         HDBG("HALLER detect: resampler init failed\n");
         return false;
     }
     size_t count[256] = {0};
     for (int y = 0; y < rh; y++) {
-        if (hw_resample_stream_row(&rows.resampler, y, line)) { HDBG("HALLER detect: resampler row failed\n"); return false; }
+        if (hw_resample_stream_row(&rows.resampler, y, line)) { page_diag("Resampler row failed"); HDBG("HALLER detect: resampler row failed\n"); return false; }
         for (int x = 0; x < rw; x++) count[line[x]]++;
     }
     rows.h = rh;
@@ -223,18 +225,18 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     rows.fill = median_of_counts(count, (size_t)rw * rh);
 
     hw_maps *maps = hw_maps_new(&ctx->search, ctx, mh, mw, HW_MAPS_CAPACITY(mh, mw));
-    if (!maps) { HDBG("HALLER detect: map arena exhausted used=%u size=%u\n", (unsigned)ctx->search.left, (unsigned)ctx->search_size); return false; }
+    if (!maps) { snprintf(page_diagnostic, sizeof(page_diagnostic), "Map memory %u/%u", (unsigned)(ctx->search_size - ctx->search.left), (unsigned)ctx->search_size); HDBG("HALLER detect: map arena exhausted used=%u size=%u\n", (unsigned)ctx->search.left, (unsigned)ctx->search_size); return false; }
 
     MapSink sink = {maps, mw};
     RunContext run = {rows, sink};
     const int run_status = hw8_detector_run(&detector, height, width, detector_rows, detector_map,
                          &run, detector_work, need);
-    if (run_status != HW8_OK) { HDBG("HALLER detect: network run=%d\n", run_status); return false; }
-    if (maps->overflow) { HDBG("HALLER detect: map values overflow\n"); return false; }
+    if (run_status != HW8_OK) { snprintf(page_diagnostic, sizeof(page_diagnostic), "Network error %d", run_status); HDBG("HALLER detect: network run=%d\n", run_status); return false; }
+    if (maps->overflow) { page_diag("Map values overflow"); HDBG("HALLER detect: map values overflow\n"); return false; }
     hw_maps_done(&ctx->search, maps);
 
     hw_det *d = (hw_det *)hw_take(&ctx->search, sizeof(hw_det));
-    if (!d) { HDBG("HALLER detect: no room for det struct\n"); return false; }
+    if (!d) { page_diag("No detector struct memory"); HDBG("HALLER detect: no room for det struct\n"); return false; }
     memset(d, 0, sizeof(*d));
     d->maps = maps;
     d->mh = mh;
@@ -251,7 +253,7 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
             d->frame_side[d->frames] = k;
             d->frame_at[d->frames++] = at[k];
         }
-    if (hw_det_decode(ctx, d)) { HDBG("HALLER detect: decode failed\n"); return false; }
+    if (hw_det_decode(ctx, d)) { page_diag("Detector decode failed"); HDBG("HALLER detect: decode failed\n"); return false; }
     if (d->words.n > 0) {
         const hw_obox *b = &HW_BOX(ctx, d->words.id[0]);
         HDBG("HALLER raw word box: id=%d ux=%g uy=%g h=%g a0=%g a1=%g c=%g k=%g\n",
