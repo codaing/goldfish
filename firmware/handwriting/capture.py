@@ -173,8 +173,7 @@ def board_read(path):
     fw = os.path.abspath(os.path.join(HERE, ".."))
     sources = [
         os.path.join(HERE, "board_cli.cpp"), os.path.join(HERE, "build.sh"),
-        os.path.join(HERE, "native_parallel.cpp"),
-        os.path.join(fw, "src", "app", name) for name in ()
+        os.path.join(HERE, "native_parallel.cpp")
     ]
     sources += [os.path.join(fw, "src", "app", name) for name in (
         "page_reader.cpp", "page_reader.h", "haller_detector.c", "haller_page.cpp",
