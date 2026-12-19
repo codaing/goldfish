@@ -57,7 +57,7 @@ jobs:
           import json
           import subprocess
           result = subprocess.run(
-              ["out/board_cli", "../src/sim/samples/printed_seed_12.png", "0", "0", "0", "0"],
+              ["out/board_cli", "../sim/samples/printed_seed_12.png", "0", "0", "0", "0"],
               check=True, capture_output=True, text=True,
           )
           report = json.loads(result.stdout.splitlines()[0])
