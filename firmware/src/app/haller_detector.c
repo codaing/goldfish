@@ -511,7 +511,7 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
     // and never accepted as a word unless the existing reader actually reads it.
     if (mapped && count < PAGE_MAX_WORDS && hw_valid_count(ctx, count + 1)) {
         double best_ratio = 1.65;
-        int insert_at = -1, insert_col = -1;
+        int insert_at = -1;
         PageWord guess = {0};
         for (int col = 0; col < ncols; col++) {
             int ids[HW_BOX_CAPACITY], n = 0;
@@ -541,7 +541,6 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
                 if (gaps[i] < 1.45 * height) continue;
                 best_ratio = ratio;
                 insert_at = ids[i + 1];
-                insert_col = col;
                 guess.u0 = (float)(center_u - width * 0.5);
                 guess.u1 = (float)(center_u + width * 0.5);
                 guess.v0 = (float)(center_v - height * 0.5);
