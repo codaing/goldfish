@@ -46,6 +46,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libx11-dev
       - name: Unit tests
         run: pio test -e test
+      - name: Haller page detection and reader tests
+        run: pio test -e test_page_reader
       - name: Haller-2 Lite word-reader adapter smoke test
         run: pio test -e test_haller
       - name: Haller-2 Lite host tests

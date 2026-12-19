@@ -337,7 +337,7 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
 static bool box_quad_photo(hw_ctx *ctx, const hw_det *d, int box, double q[8]) {
     const double *margins = BOX_MARGINS;
     double mapq[8];
-    hw_box_quad(&HW_BOX(ctx, box), BOX_MARGINS, mapq);
+    hw_box_quad(&HW_BOX(ctx, box), margins, mapq);
     for (int j = 0; j < 4; j++)
         hw_to_photo(d, mapq[2 * j], mapq[2 * j + 1], &q[2 * j], &q[2 * j + 1]);
     return true;
