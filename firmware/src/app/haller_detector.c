@@ -518,15 +518,17 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
             for (int i = 0; i < page->n; i++)
                 if (page->words[i].column == col) ids[n++] = i;
             if (n < 4) continue;
-            double gaps[HW_BOX_CAPACITY];
-            for (int i = 1; i < n; i++)
+            double gaps[HW_BOX_CAPACITY], ordered_gaps[HW_BOX_CAPACITY];
+            for (int i = 1; i < n; i++) {
                 gaps[i - 1] = (page->words[ids[i]].v0 + page->words[ids[i]].v1 -
                                page->words[ids[i - 1]].v0 - page->words[ids[i - 1]].v1) * 0.5;
+                ordered_gaps[i - 1] = gaps[i - 1];
+            }
             for (int i = 1; i < n - 1; i++)
-                for (int j = i; j > 0 && gaps[j] < gaps[j - 1]; j--) {
-                    const double tmp = gaps[j]; gaps[j] = gaps[j - 1]; gaps[j - 1] = tmp;
+                for (int j = i; j > 0 && ordered_gaps[j] < ordered_gaps[j - 1]; j--) {
+                    const double tmp = ordered_gaps[j]; ordered_gaps[j] = ordered_gaps[j - 1]; ordered_gaps[j - 1] = tmp;
                 }
-            const double typical = gaps[(n - 1) / 2];
+            const double typical = ordered_gaps[(n - 1) / 2];
             if (typical <= 0) continue;
             for (int i = 0; i < n - 1; i++) {
                 const double ratio = gaps[i] / typical;
@@ -554,8 +556,6 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
                     (size_t)(page->n - insert_at) * sizeof(PageWord));
             page->words[insert_at] = guess;
             page->n++;
-            for (int i = insert_at + 1; i < page->n; i++)
-                if (page->words[i].column > insert_col) page->words[i].column++;
         }
     }
     HDBG("HALLER page boxes mapped=%d words=%d columns_status=%d\n", mapped, page->n, column_status);
