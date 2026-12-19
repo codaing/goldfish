@@ -15,14 +15,8 @@ Goldfish continues to review and validate the resulting words.
 
 ## Status
 
-The host/QEMU Haller self-test checks that the int8 detector and reader produce the same output bits across execution paths. CI also runs the production page detector and layout engine against a 12-word printed BIP39 seed image, checking that all 12 word regions are found. This image test checks detection and geometry, not word recognition or seed verification.
+CI exercises the production page detector and layout engine with a 12-word printed BIP39 seed image, checking that all 12 word regions are found. This verifies detection and geometry, not word recognition or seed verification.
 
-- **Same bits on the computer and on a Cortex-M33** (tested here, `haller/selftest/`): the 8-bit detector and
-  reader give the same output bits on a computer and on an emulated Cortex-M33 (QEMU, machine `mps2-an505`, with the
-  memory map of the RP2350), on one core and with the work split in two halves as the two cores of the board would
-  do. The self test feeds pseudo-random pictures and strips: it shows that the bits match, not how well Haller reads.
-  The detector takes the picture one row at a time from a callback, as a camera would deliver it, and holds only its
-  own work area (about 61 KB at the board's picture size).
 - **Accuracy** (measured on my test sets with the desktop build of the same engine; these results are not
   published yet): the memory-saving options give the same readings, page for page, as the engine without them. The
   8-bit networks and the board's smaller picture keep the number of seeds read exactly within about 1 % of the full
@@ -50,7 +44,6 @@ All paths are relative to `firmware/`.
 | `haller/vendor.sh` | makes the copy and records the git tree id of the copied directory |
 | `haller/weights.py` | downloads, checks and converts the weights (below) |
 | `haller/pio_weights.py` | PlatformIO pre-build script: makes the weights at build time |
-| `haller/selftest/` | host and QEMU self-test of the networks; `expected.txt` holds its hashes |
 | `src/haller/weights.S` | shared, flash-resident Haller-2 Lite weights for the signer firmware |
 | `haller/tests/` | tests run on a computer |
 | `haller/comparison/` | a script that runs Goldfish's word reader and Haller-2 lite on the same pictures ([README](comparison/README.md)) |
@@ -79,15 +72,7 @@ On a computer (C compiler, `make`, `git`, Python 3 with numpy and pytest; the te
 themselves):
 
 ```bash
-python -m pytest haller/tests                   # weights checks, self test, vendored copy unchanged
-```
-
-On an emulated Cortex-M33 (Arm GNU Toolchain `arm-none-eabi-gcc` with newlib-nano and rdimon, `make`,
-`qemu-system-arm`):
-
-```bash
-python haller/weights.py                        # weights into .pio/haller
-haller/selftest/run_qemu.sh                     # builds, runs under QEMU, compares with expected.txt
+python -m pytest haller/tests                   # weights checks, vendored copy unchanged
 ```
 
 On the board:
@@ -108,4 +93,4 @@ matching `.pio/build/<target>/firmware.uf2` to the drive that appears, and let i
 Goldfish is MIT licensed (`LICENSE`, Alby Inc.). The Haller engine in `lib/haller/native` is MIT licensed
 (`lib/haller/LICENSE.md`, the license of the repository it is copied from); the correctly rounded math functions
 in it come from CORE-MATH (MIT, notices in their files). The Haller-2 weights are published under the MIT license
-with the haller-2 release. The self test and the scripts of this folder are MIT licensed, as the rest of Goldfish.
+with the haller-2 release. The conversion and test scripts of this folder are MIT licensed, as the rest of Goldfish.
