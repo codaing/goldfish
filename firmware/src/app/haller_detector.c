@@ -50,6 +50,10 @@ static const double BOX_MARGINS[3] = {0.15, 0.5, 0.5}; // a little room for fain
 static hw8_detector detector;
 static bool detector_opened;
 static uint8_t memo_buffer[512] __attribute__((aligned(16)));
+// The 240x180 board path needs at most SCRATCH_BYTES. Keep this arena in
+// static storage: the camera/UI heap can be fragmented and cannot reliably
+// provide one contiguous 64 KiB malloc after the LVGL and QR screens run.
+static uint8_t board_scratch[SCRATCH_BYTES] __attribute__((aligned(8)));
 static char page_diagnostic[48];
 static void page_diag(const char *s) { snprintf(page_diagnostic, sizeof(page_diagnostic), "%s", s); }
 const char *page_find_diagnostic(void) { return page_diagnostic; }
@@ -457,12 +461,16 @@ bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, s
         wipe(search, search_size);
         return false;
     }
-    void *scratch = malloc(scratch_size);
+    // The board's fixed-size camera image fits the statically reserved arena.
+    // Larger native diagnostic fixtures retain the dynamically sized path.
+    const bool static_scratch = scratch_size <= sizeof(board_scratch);
+    void *scratch = static_scratch ? board_scratch : malloc(scratch_size);
     if (!scratch) {
         page_diag("Scratch allocation failed");
         wipe(search, search_size);
         return false;
     }
+    if (static_scratch) memset(scratch, 0, sizeof(board_scratch));
     uint8_t *aligned_search = (uint8_t *)(((uintptr_t)search + 7) & ~(uintptr_t)7);
     const size_t offset = (size_t)(aligned_search - (uint8_t *)search);
     const size_t usable_search = search_size > offset ? search_size - offset : 0;
@@ -547,7 +555,7 @@ done:
     wipe(&ctx, sizeof(ctx));
     wipe(memo_buffer, sizeof(memo_buffer));
     wipe(scratch, scratch_size);
-    free(scratch);
+    if (!static_scratch) free(scratch);
     wipe(search, search_size);
     return ok;
 }
