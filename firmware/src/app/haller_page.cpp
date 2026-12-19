@@ -62,9 +62,9 @@ static int median_gray(const uint8_t *p, int w, int h, int stride) {
     size_t target = n / 2, seen = 0;
     for (int v = 0; v < 256; v++) {
         seen += hist[v];
-        if (seen > target) return v;
+        if (seen > target) return 255 - v;
     }
-    return 255;
+    return 0;
 }
 
 struct InputRows {
@@ -88,9 +88,15 @@ static void sample_axis(int out, int src, int dst, int &lo, int &hi, uint32_t &f
     }
 }
 
+struct RunContext {
+    InputRows input;
+    MapSink sink;
+};
+
 static int detector_rows(void *arg, int pass, int y, int n, uint8_t *dst) {
     (void)pass;
-    const InputRows *r = (const InputRows *)arg;
+    const RunContext *run = (const RunContext *)arg;
+    const InputRows *r = &run->input;
     for (int k = 0; k < n; k++) {
         uint8_t *row = dst + (size_t)k * r->dst_w;
         memset(row, r->fill, (size_t)r->dst_w);
@@ -109,7 +115,7 @@ static int detector_rows(void *arg, int pass, int y, int n, uint8_t *dst) {
             const uint64_t top = (uint64_t)a[x0] * (65536 - fx) + (uint64_t)a[x1] * fx;
             const uint64_t bot = (uint64_t)b[x0] * (65536 - fx) + (uint64_t)b[x1] * fx;
             const uint64_t value = (top * (65536 - fy) + bot * fy + (1ull << 31)) >> 32;
-            row[r->ox + x] = (uint8_t)value;
+            row[r->ox + x] = (uint8_t)(255 - value);
         }
     }
     return 0;
@@ -121,8 +127,9 @@ struct MapSink {
 };
 
 static void detector_map(void *arg, int row, int channel, const float *values) {
-    const MapSink *s = (const MapSink *)arg;
-    if (channel == HW_CH_HEIGHT) {
+    const RunContext *run = (const RunContext *)arg;
+    const MapSink *s = &run->sink;
+    if (channel == 7) {
         float scaled[DET_W / 2];
         for (int x = 0; x < s->width; x++) scaled[x] = values[x] * (float)HEIGHT_FACTOR;
         hw_maps_row(s->maps, row, channel, scaled);
@@ -161,7 +168,8 @@ static bool detect(hw_ctx *ctx, const int *region, void *work, size_t work_size,
     InputRows rows = {ctx->photo, ctx->pw, x0, y0, pw, ph, width, rw, rh, ox, oy,
                       median_gray(ctx->photo + (size_t)y0 * ctx->pw + x0, pw, ph, ctx->pw)};
     MapSink sink = {maps, mw};
-    if (hw8_detector_run(&detector, height, width, detector_rows, detector_map, &rows, work, work_size) != HW8_OK)
+    RunContext run = {rows, sink};
+    if (hw8_detector_run(&detector, height, width, detector_rows, detector_map, &run, work, work_size) != HW8_OK)
         return false;
     if (maps->overflow) return false;
     hw_maps_done(&ctx->search, maps);

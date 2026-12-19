@@ -13,15 +13,14 @@
 // Haller's page-level fingerprint and Word Check Code reading are not enabled here: Goldfish's
 // existing review and BIP-39 validation remain responsible for accepting the seed.
 
-// Every buffer is wiped and freed before page_find returns; Page holds only
-// geometry.
+// Temporary detector/search buffers are wiped before return; Page holds only geometry.
 
 #define PAGE_MAX_WORDS 160
 
 struct PageWord {
     float u0, u1, v0, v1;   // the word's box along the tilt (u across, v down)
     float u_text;           // where its letters start: u0 without a row number joined in front
-    int column;             // reading order: columns, then top to bottom within one
+    int column;             // column group when known; Haller's flattened layouts use 0
     bool guessed;           // no ink found here, but the rows around it leave a gap for a word
     bool unsure;            // as narrow as a stray, kept for a short word that reaches up and down ("day"): a word only if read
     bool edge;              // every letter is next to the table round the page: a corner if short, kept only in a column

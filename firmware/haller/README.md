@@ -7,11 +7,11 @@ handwritten words with its own word reader; this folder and `lib/haller/` are an
 can run on the Goldfish board (Waveshare RP2350-Touch-LCD-2: RP2350A, 520 KB of SRAM, no PSRAM, 16 MB of flash).
 
 "Haller-2 lite" is Haller-2 with 8-bit integer networks and memory-saving options in the engine. The board
-firmware now uses its int8 reader as the first-choice recognizer for each 32x192 word strip in Scan Seed. Goldfish's
-existing page detector, word-review UI, BIP39 word list, checksum validation and seed construction remain in place.
-If Haller's model/workspace is unavailable or its best word does not clear the existing confidence margin, the
-original Goldfish reader handles that strip instead. The full Haller page detector/layout/search engine is not part
-of this integration.
+firmware now runs Haller's int8 detector over the complete camera picture, refines it on the detected document
+region when useful, and uses Haller's layout engine to group and order the word regions. Haller-2 Lite then reads
+each word strip. Goldfish's camera/display drivers, word-review UI, BIP39 word list, checksum validation and seed
+construction remain in place. Haller's page-level fingerprint and Word Check Code reading paths are not enabled;
+Goldfish continues to review and validate the resulting words itself.
 
 ## Status
 

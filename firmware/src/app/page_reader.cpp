@@ -263,6 +263,7 @@ static int cmp_float(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
+// Retained only as a diagnostic reference; live scans use Haller's detector/layout adapter.
 bool page_find_legacy(const uint8_t *gray, int w, int h, Page *page) {
     memset(page, 0, sizeof(*page));
     img = gray; W = w; H = h;
