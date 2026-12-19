@@ -87,8 +87,11 @@ static void test_detect_printed_seed_camera_frame() {
             camera[(oy + y) * 240 + ox + x] = uint8_t(sum / count);
         }
     stbi_image_free(img);
+    // On hardware the camera lends its 86,400-byte two-frame buffer as
+    // Haller's search arena after the still has been copied to preview_buf.
+    static uint8_t workspace[2 * 240 * 180];
     Page detected = {};
-    const bool ok = page_find(camera, 240, 180, &detected);
+    const bool ok = page_find_with_workspace(camera, 240, 180, workspace, sizeof(workspace), &detected);
     int found = 0, guessed = 0;
     if (ok)
         for (int i = 0; i < detected.n; i++) {
