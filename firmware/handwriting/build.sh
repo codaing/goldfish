@@ -4,9 +4,27 @@ set -euo pipefail
 cd "$(dirname "$0")"
 FW=..
 WALLY=$FW/.pio/libdeps/test/libwally-core
-[ -f "$WALLY/include/wally_core.h" ] || { echo "libwally missing: run 'pio pkg install -e test' in firmware/"; exit 1; }
 LVGL=$FW/.pio/libdeps/sim/lvgl   # board_cli's fit.h (the simulator's camera) includes LVGL's qrcodegen.h
-[ -f "$LVGL/src/libs/qrcode/qrcodegen.h" ] || { echo "LVGL missing: run 'pio pkg install -e sim' in firmware/"; exit 1; }
+
+# capture.py calls this script after the diagnostic UF2 has been flashed. Make
+# its native analysis tools self-contained: fetch the pinned PlatformIO packages
+# on first run instead of stopping with a manual-install message.
+ensure_package() {
+    local env="$1" file="$2" label="$3"
+    [ -f "$file" ] && return
+    command -v pio >/dev/null 2>&1 || {
+        echo "PlatformIO CLI missing; install PlatformIO, then rerun this command." >&2
+        exit 1
+    }
+    echo "$label missing; installing PlatformIO packages for env '$env'..."
+    (cd "$FW" && pio pkg install -e "$env")
+    [ -f "$file" ] || {
+        echo "$label still missing after 'pio pkg install -e $env' in firmware/." >&2
+        exit 1
+    }
+}
+ensure_package test "$WALLY/include/wally_core.h" libwally
+ensure_package sim "$LVGL/src/libs/qrcode/qrcodegen.h" LVGL
 mkdir -p out/obj
 DEF="-DWALLY_ABI_NO_ELEMENTS"
 if [ ! -f out/obj/wally.o ] || [ build.sh -nt out/obj/wally.o ]; then
