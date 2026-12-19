@@ -95,12 +95,13 @@ On the board:
 pio run -e haller_selftest                      # makes the weights, builds the test program
 ```
 
-This replaces the signer on the board until you flash the signer again. Hold BOOT while plugging the board in, copy
-`.pio/build/haller_selftest/firmware.uf2` to the drive that appears, and open the USB serial port: the program runs
-the networks on one core, then on both, and prints the hash lines of `haller/selftest/expected.txt` with the work
-size and the time of each step. The same hashes as `expected.txt` mean that the board computes the same bits as
-the computer. To go back to the signer, build it with `pio run` and copy `.pio/build/rp2350_touch_lcd_2/firmware.uf2`
-the same way.
+This replaces the signer on the board until you flash the signer again. Hold BOOT while plugging the
+board in, copy `.pio/build/haller_selftest/firmware.uf2` to the drive that appears, and let it reboot. The program
+runs the networks immediately on one core, then on both; it does not wait for USB serial to be opened. It buffers
+the short report and sends it when a serial monitor connects (up to 15 seconds after the test finishes). The report
+contains the hash lines of `haller/selftest/expected.txt`, the work size and the time of each step. The same hashes
+as `expected.txt` mean that the board computes the same bits as the computer. To go back to the signer, build it
+with `pio run` and copy `.pio/build/rp2350_touch_lcd_2/firmware.uf2` the same way.
 
 ## Licenses
 
