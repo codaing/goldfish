@@ -1,5 +1,7 @@
-# PlatformIO pre-script of the env haller_selftest: makes the board weights (haller/weights.py: download from the
-# haller-2 release, hash checks, conversion) and gives their path to weights.S; puts the hot kernels in SRAM.
+# PlatformIO pre-script of the envs haller_selftest, sim_haller and rp2350_haller: makes the board weights
+# (haller/weights.py: download from the haller-2 release, hash checks, conversion) and gives their paths to weights.S
+# (HW8_WEIGHTS_FILE, the 8-bit networks; HALLER_MODEL_FILE, the release's blob); for the self test, puts the hot
+# kernels in SRAM.
 # weights.py needs numpy: run by the first of PlatformIO's Python, python3 or `uv run --with numpy` that has it.
 import shutil
 import subprocess
@@ -23,7 +25,6 @@ else:
     sys.exit("haller/weights.py needs numpy (python3 with numpy, or uv)")
 
 env.Append(CPPDEFINES=[("HW8_WEIGHTS_FILE", '\\"%s\\"' % board)])  # noqa: F821
-# The standalone self-test is allowed to place hot kernels in SRAM. The signer
-# keeps those kernels in flash so the existing application heap reserve remains intact.
-if str(env.get("PIOENV", "")).startswith("haller_selftest"):  # noqa: F821
+env.Append(CPPDEFINES=[("HALLER_MODEL_FILE", '\\"%s\\"' % (out / "haller-2.bin"))])  # noqa: F821
+if env.subst("$PIOENV") == "haller_selftest":  # noqa: F821
     env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821

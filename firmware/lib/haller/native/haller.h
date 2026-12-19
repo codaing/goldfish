@@ -31,7 +31,7 @@ typedef enum {
                                    position out of range, a result not made by haller_read */
     HALLER_ERR_MEMORY   = -2,   /* block smaller than haller_memory_size() */
     HALLER_ERR_MODEL    = -3,   /* weights blob of another format or version */
-    HALLER_ERR_HOST     = -4,   /* the fingerprint function of the host failed */
+    HALLER_ERR_HOST     = -4,   /* the fingerprint function or the row source of the host failed */
 } haller_error;
 
 typedef enum { HALLER_NOT_FOUND, HALLER_LOW, HALLER_MEDIUM, HALLER_HIGH, HALLER_VERIFIED } haller_status;
@@ -128,6 +128,21 @@ typedef struct haller_ctx haller_ctx;
 int haller_init(haller_ctx **ctx, const haller_model *model, void *memory, size_t size);
 void haller_wipe(haller_ctx *ctx);                     /* clears the block; the context must be initialized again */
 
+/* A context whose parts are three blocks of the caller instead of one, for a device that lends buffers it does not
+ * use during a reading (a camera frame, a preview buffer, the heap): `ctx_memory` (haller_ctx_memory_size() bytes)
+ * for the context itself, `memo` for the cache of the outputs of the networks (a smaller cache makes a reading
+ * slower, down to a floor set by the build, MEMO_FLOOR, measured: below it some pages return HALLER_ERR_MEMORY, so
+ * haller_init_parts refuses a smaller one with HALLER_ERR_MEMORY), `scratch` for the work of one call (at least the
+ * size the build sets, SCRATCH_BYTES, or HALLER_ERR_MEMORY), `search` for the objects of the photo (a block too small
+ * for a page makes haller_read return HALLER_ERR_MEMORY). Each block aligned on 16 bytes. haller_read then needs the
+ * rows of the photo contiguous (stride == width). The end of haller_read, haller_confirm and haller_choices work in
+ * the largest of the three blocks (the analysis of the candidates kept, up to REVIEW_BYTES: about 74 KB for 24 words
+ * with a beam of 64); a smaller one makes them return HALLER_ERR_MEMORY. haller_wipe clears what the readings wrote
+ * in the three blocks. */
+size_t haller_ctx_memory_size(void);
+int haller_init_parts(haller_ctx **ctx, const haller_model *model, void *ctx_memory, size_t ctx_size, void *memo,
+                      size_t memo_size, void *scratch, size_t scratch_size, void *search, size_t search_size);
+
 /* The BIP32 fingerprint of the master key of a mnemonic, computed by the host with its own cryptography: the
  * BIP39 words separated by one space (`length` bytes, not NUL-terminated, no passphrase) into the first 4 bytes of
  * HASH160 of the compressed public key. Returns 0, or non-zero on failure (the reading then fails). Called at most
@@ -153,6 +168,21 @@ int haller_read(haller_ctx *ctx, const uint8_t *gray, int width, int height, int
  * on its result. HALLER_ERR_ARGUMENT for another count. */
 int haller_read_words(haller_ctx *ctx, const uint8_t *gray, int width, int height, int stride, int count,
                       haller_progress_fn progress, void *user, haller_result *result);
+
+#ifdef HW_ROW_SOURCE
+/* Device builds with HW_ROW_SOURCE: the photo is not held whole by the caller (e.g. kept as a JPEG). `rows` writes
+ * rows y0..y1-1 of the photo (width bytes each, contiguous) into `out` and returns 0, or non-zero on failure. The
+ * engine asks for groups of 16 rows starting at a multiple of 16 (the end clipped to the height), in any order,
+ * several times per reading. `band` (band_size bytes, at least 16 x width; a multiple of 16 rows of it is used)
+ * holds the rows asked last; the engine clears it before returning. The same reading as haller_read and
+ * haller_read_words on the same pixels; a failure of `rows` makes the reading return HALLER_ERR_HOST. */
+typedef int (*haller_rows_fn)(void *user, int y0, int y1, uint8_t *out);
+int haller_read_rows(haller_ctx *ctx, haller_rows_fn rows, void *rows_user, int width, int height, uint8_t *band,
+                     size_t band_size, haller_progress_fn progress, void *user, haller_result *result);
+int haller_read_words_rows(haller_ctx *ctx, haller_rows_fn rows, void *rows_user, int width, int height, int count,
+                           uint8_t *band, size_t band_size, haller_progress_fn progress, void *user,
+                           haller_result *result);
+#endif
 
 /* The word at `position` set to `word` by the user: a new result, computed from the candidates kept in `in`.
  * Never makes HALLER_VERIFIED a reading that was not; keeps it while every confirmed word is the word of the

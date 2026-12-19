@@ -35,7 +35,9 @@ static int word_roles(hw_ctx *ctx, const hw_seed_reading *r, uint8_t *found)
     const int classes = ctx->e->classes;
     for (int k = 0; k < r->n; k++) {
         found[k] = 0;
-        const hw_crop *c = &r->words[k].image;
+        hw_crop image;
+        hw_word_crop_get(&r->words[k].image, &image);
+        const hw_crop *c = &image;
 #ifdef HW_RECUT_CROPS
         if (c->framed != 2 || !c->w || !c->h)
             continue;
@@ -170,9 +172,13 @@ static int read_code(hw_ctx *ctx, hw_crop *crop, hw_code_check *c)
     hw_crop_pixels_done(ctx, crop, px);
     if (got <= 0)
         return HW_FAIL;
+#ifdef HW_LEAN_SEARCH
+    c->memo = m;   /* board: read only by the check that follows at once (no crop is read in between) */
+#else
     c->memo = hw_memo_keep(ctx, m);   /* kept for the check (the memo may be emptied meanwhile) */
     if (!c->memo)
         return HW_FAIL;
+#endif
     c->crop = crop;
     /* the most probable letter at each position, written in two groups ("RGN KXR") */
     for (int j = 0, at = 0; j < 6; j++) {
@@ -439,6 +445,9 @@ static int try_code(hw_ctx *ctx, hw_seed_reading *r, hw_crop *crop, int wide, co
         return 0;
     if (check_code(ctx, &c, r->analysis.mnemonic, r->n))
         return HW_FAIL;
+#ifdef HW_LEAN_SEARCH
+    c.memo = NULL;   /* a memo entry, not kept: never read after the check */
+#endif
     ch->compared++;
     if (c.status == 1) {
         if (!(ch->match = hw_take(&ctx->search, sizeof c)))
@@ -579,6 +588,12 @@ static int set_aside_code_lines(hw_ctx *ctx, hw_seed_reading *r)
    keeps its mnemonic. When its tables do not fit the scratch part, nothing is moved. With HW_KEEP_POISON (debug), the
    objects are copied above top and the region they came from is filled with 0xA5: a pointer left out reads garbage. */
 
+enum { K_CROP, K_MEMO, K_FPCHECK, K_KEY, K_LAYOUT, K_ENTRY, K_POOL, K_PENDING, K_CODE, K_WORDS, K_READING, K_BUDGET,
+       K_KINDS };
+/* arrays of pointers reached from several objects (a crop list shared by a reading and its pending check, a word array
+   shared by the entries of a pool), recorded in `seen` with the number of their elements already followed */
+enum { K_CROP_LIST = K_KINDS, K_WORD_ARRAY };
+
 typedef struct {
     const uint8_t *start;
     size_t bytes;
@@ -588,6 +603,7 @@ typedef struct {
 typedef struct {
     const void *at;
     int type;
+    int n;                        /* arrays: the elements followed so far */
 } keep_seen;
 
 typedef struct {
@@ -599,9 +615,11 @@ typedef struct {
     keep_seen *seen;
     int nseen, seen_cap;
     int failed;
+#ifdef HW_MEMORY_STATS
+    long kind_bytes[K_KINDS];     /* bench: bytes of the spans of each kind of object (before merging) */
+#endif
 } keeper;
 
-enum { K_CROP, K_MEMO, K_FPCHECK, K_KEY, K_LAYOUT, K_ENTRY, K_POOL, K_PENDING, K_CODE, K_WORDS };
 
 static int keep_in(const keeper *K, const void *p)
 {
@@ -621,6 +639,17 @@ static void keep_span_of(keeper *K, const void *p, size_t bytes)
     K->spans[K->nspans++].bytes = bytes;
 }
 
+/* keep_span_of, the bytes counted for the kind of object `kind` in bench builds */
+static void keep_span_k(keeper *K, int kind, const void *p, size_t bytes)
+{
+#ifdef HW_MEMORY_STATS
+    if (!K->pass && keep_in(K, p) && bytes)
+        K->kind_bytes[kind] += (long)bytes;
+#endif
+    (void)kind;
+    keep_span_of(K, p, bytes);
+}
+
 /* 1 the first time the object (p, type) is met in this pass: its fields are to be followed */
 static int keep_first(keeper *K, const void *p, int type)
 {
@@ -634,8 +663,32 @@ static int keep_first(keeper *K, const void *p, int type)
         return 0;
     }
     K->seen[K->nseen].at = p;
+    K->seen[K->nseen].n = 0;
     K->seen[K->nseen++].type = type;
     return 1;
+}
+
+/* the first element of the array (p, type) of n elements not followed yet in this pass (n: all followed). An array
+   reached twice has its pointers rewritten once: a pointer rewritten again would be moved by its own offset. */
+static int keep_from(keeper *K, const void *p, int type, int n)
+{
+    if (!p || K->failed)
+        return n;
+    for (int i = 0; i < K->nseen; i++)
+        if (K->seen[i].at == p && K->seen[i].type == type) {
+            const int from = K->seen[i].n < n ? K->seen[i].n : n;
+            if (n > K->seen[i].n)
+                K->seen[i].n = n;
+            return from;
+        }
+    if (K->nseen == K->seen_cap) {
+        K->failed = 1;
+        return n;
+    }
+    K->seen[K->nseen].at = p;
+    K->seen[K->nseen].type = type;
+    K->seen[K->nseen++].n = n;
+    return 0;
 }
 
 /* second pass: the new address of p (p itself outside the region) */
@@ -669,8 +722,8 @@ static void keep_crop(keeper *K, hw_crop *c)
 {
     if (!keep_first(K, c, K_CROP))
         return;
-    keep_span_of(K, c, sizeof *c);
-    keep_span_of(K, c->pixels, (size_t)c->w * c->h);
+    keep_span_k(K, K_CROP, c, sizeof *c);
+    keep_span_k(K, K_CROP, c->pixels, (size_t)c->w * c->h);
     KEEP_FIX(c->pixels);
 }
 
@@ -678,31 +731,10 @@ static void keep_crop_list(keeper *K, hw_crop **list, int n)
 {
     if (!list)
         return;
-    keep_span_of(K, list, (size_t)(n > 0 ? n : 1) * sizeof(hw_crop *));
-    for (int i = 0; i < n; i++) {
+    keep_span_k(K, K_CROP, list, (size_t)(n > 0 ? n : 1) * sizeof(hw_crop *));
+    for (int i = keep_from(K, list, K_CROP_LIST, n); i < n; i++) {
         keep_crop(K, list[i]);
         KEEP_FIX(list[i]);
-    }
-}
-
-static void keep_memo(keeper *K, const hw_line_memo *cm)
-{
-    hw_line_memo *m = (hw_line_memo *)cm;
-    if (!keep_first(K, m, K_MEMO) || !keep_in(K, m))
-        return;   /* an entry of the memo part: not moved */
-    keep_span_of(K, m, sizeof *m);
-    keep_span_of(K, m->log_probs, (size_t)K->ctx->e->classes * m->frames * sizeof(float));
-    KEEP_FIX(m->log_probs);
-}
-
-static void keep_fpcheck(keeper *K, hw_fp_check *c)
-{
-    if (!keep_first(K, c, K_FPCHECK))
-        return;
-    keep_span_of(K, c, sizeof *c);
-    for (int i = 0; i < c->n; i++) {
-        keep_memo(K, c->readings[i].memo);
-        KEEP_FIX(c->readings[i].memo);
     }
 }
 
@@ -711,11 +743,21 @@ static void keep_key(keeper *K, const hw_line_key *ck)
     hw_line_key *k = (hw_line_key *)ck;
     if (!keep_first(K, k, K_KEY))
         return;
-    keep_span_of(K, k, sizeof *k);
+    keep_span_k(K, K_KEY, k, sizeof *k);
     for (int i = 0; i < k->n; i++) {
-        keep_span_of(K, k->pixels[i], (size_t)k->w[i] * k->h[i]);
+        keep_span_k(K, K_KEY, k->pixels[i], (size_t)k->w[i] * k->h[i]);
         KEEP_FIX(k->pixels[i]);
     }
+}
+
+static void keep_fpcheck(keeper *K, hw_fp_check *c)
+{
+    if (!keep_first(K, c, K_FPCHECK))
+        return;
+    keep_span_k(K, K_FPCHECK, c, HW_FP_CHECK_SIZE(c->n));
+    /* the readings keep no outputs: they are found again from the crops of the line key */
+    keep_key(K, c->key);
+    KEEP_FIX(c->key);
 }
 
 static void keep_words(keeper *K, const hw_word_reading *cw, int n)
@@ -723,9 +765,15 @@ static void keep_words(keeper *K, const hw_word_reading *cw, int n)
     hw_word_reading *w = (hw_word_reading *)cw;
     if (!w)
         return;
-    keep_span_of(K, w, (size_t)(n > 0 ? n : 1) * sizeof *w);
-    for (int k = 0; k < n; k++)
+    keep_span_k(K, K_WORDS, w, (size_t)(n > 0 ? n : 1) * sizeof *w);
+    for (int k = keep_from(K, w, K_WORD_ARRAY, n); k < n; k++) {
+#ifdef HW_WORD_CROP_QUAD
+        keep_span_k(K, K_CROP, w[k].image.quad, 8 * sizeof(double));   /* within the layout's quads */
+        KEEP_FIX(w[k].image.quad);
+#else
         keep_crop(K, &w[k].image);
+#endif
+    }
 }
 
 static void keep_layout(keeper *K, const hw_layout *cl)
@@ -733,24 +781,24 @@ static void keep_layout(keeper *K, const hw_layout *cl)
     hw_layout *l = (hw_layout *)cl;
     if (!keep_first(K, l, K_LAYOUT))
         return;
-    keep_span_of(K, l, sizeof *l);
+    keep_span_k(K, K_LAYOUT, l, sizeof *l);
     if (l->orders.order) {
-        keep_span_of(K, l->orders.order, (size_t)(l->orders.n > 0 ? l->orders.n : 1) * sizeof(int32_t *));
+        keep_span_k(K, K_LAYOUT, l->orders.order, (size_t)(l->orders.n > 0 ? l->orders.n : 1) * sizeof(int32_t *));
         for (int i = 0; i < l->orders.n; i++) {
-            keep_span_of(K, l->orders.order[i], (size_t)(l->orders.count > 0 ? l->orders.count : 1) * sizeof(int32_t));
+            keep_span_k(K, K_LAYOUT, l->orders.order[i], (size_t)(l->orders.count > 0 ? l->orders.count : 1) * sizeof(int32_t));
             KEEP_FIX(l->orders.order[i]);
         }
     }
     KEEP_FIX(l->orders.order);
-    keep_span_of(K, l->quads, (size_t)l->variants * l->count * 8 * sizeof(double));
+    keep_span_k(K, K_LAYOUT, l->quads, (size_t)l->variants * l->count * 8 * sizeof(double));
     KEEP_FIX(l->quads);
-    keep_span_of(K, l->doubtful, (size_t)l->count + 1);
+    keep_span_k(K, K_LAYOUT, l->doubtful, (size_t)l->count + 1);
     KEEP_FIX(l->doubtful);
-    keep_span_of(K, l->lengths, (size_t)(l->count + 1) * sizeof(double));
+    keep_span_k(K, K_LAYOUT, l->lengths, (size_t)(l->count + 1) * sizeof(double));
     KEEP_FIX(l->lengths);
-    keep_span_of(K, l->left_out, (size_t)(5 * l->left + 1) * sizeof(double));
+    keep_span_k(K, K_LAYOUT, l->left_out, (size_t)(5 * l->left + 1) * sizeof(double));
     KEEP_FIX(l->left_out);
-    keep_span_of(K, l->code_outlines, (size_t)(8 * l->codes + 1) * sizeof(double));
+    keep_span_k(K, K_LAYOUT, l->code_outlines, (size_t)(8 * l->codes + 1) * sizeof(double));
     KEEP_FIX(l->code_outlines);
     keep_crop_list(K, l->code_crops, l->codes);
     KEEP_FIX(l->code_crops);
@@ -767,13 +815,13 @@ static void keep_entry(keeper *K, const hw_pool_entry *ce)
     hw_pool_entry *e = (hw_pool_entry *)ce;
     if (!keep_first(K, e, K_ENTRY))
         return;
-    keep_span_of(K, e, sizeof *e);
+    keep_span_k(K, K_ENTRY, e, sizeof *e);
     int most = 0;
     for (int k = 0; k < e->count; k++)
         if (e->order[k] + 1 > most)
             most = e->order[k] + 1;
-    keep_span_of(K, e->seed, (size_t)(e->count > 0 ? e->count : 1) * sizeof(int32_t));
-    keep_span_of(K, e->order, (size_t)(e->count > 0 ? e->count : 1) * sizeof(int32_t));
+    keep_span_k(K, K_ENTRY, e->seed, (size_t)(e->count > 0 ? e->count : 1) * sizeof(int32_t));
+    keep_span_k(K, K_ENTRY, e->order, (size_t)(e->count > 0 ? e->count : 1) * sizeof(int32_t));
     keep_words(K, e->words, most);
     KEEP_FIX(e->seed);
     KEEP_FIX(e->order);
@@ -784,7 +832,7 @@ static void keep_pool(keeper *K, hw_pool *p)
 {
     if (!keep_first(K, p, K_POOL))
         return;
-    keep_span_of(K, p, sizeof *p);
+    keep_span_k(K, K_POOL, p, sizeof *p);
     for (int i = 0; i < p->n; i++)
         keep_entry(K, &p->entry[i]);
 }
@@ -793,9 +841,7 @@ static void keep_code(keeper *K, hw_code_check *c)
 {
     if (!keep_first(K, c, K_CODE))
         return;
-    keep_span_of(K, c, sizeof *c);
-    keep_memo(K, c->memo);
-    KEEP_FIX(c->memo);
+    keep_span_k(K, K_CODE, c, sizeof *c);   /* c->memo is NULL: read only by the check made with the reading */
     keep_crop(K, c->crop);
     KEEP_FIX(c->crop);
 }
@@ -804,7 +850,7 @@ static void keep_pending(keeper *K, hw_pending *p)
 {
     if (!keep_first(K, p, K_PENDING))
         return;
-    keep_span_of(K, p, sizeof *p);
+    keep_span_k(K, K_PENDING, p, sizeof *p);
     keep_fpcheck(K, p->check);
     KEEP_FIX(p->check);
     keep_key(K, p->line);
@@ -816,7 +862,7 @@ static void keep_pending(keeper *K, hw_pending *p)
     int n = p->ncandidates ? p->candidates[0]->count : 0;
     if (p->layout && p->layout->count > n)
         n = p->layout->count;
-    keep_span_of(K, p->order, (size_t)(n > 0 ? n : 1) * sizeof(int32_t));
+    keep_span_k(K, K_PENDING, p->order, (size_t)(n > 0 ? n : 1) * sizeof(int32_t));
     KEEP_FIX(p->order);
     keep_crop(K, p->fingerprint);
     KEEP_FIX(p->fingerprint);
@@ -833,11 +879,11 @@ static void keep_reading(keeper *K, hw_seed_reading *r)
     const int n = r->n;
     keep_words(K, r->words, n);
     KEEP_FIX(r->words);
-    keep_span_of(K, r->doubtful, (size_t)(n > 0 ? n : 1));
+    keep_span_k(K, K_READING, r->doubtful, (size_t)(n > 0 ? n : 1));
     KEEP_FIX(r->doubtful);
-    keep_span_of(K, r->order, (size_t)(n > 0 ? n : 1) * sizeof(int32_t));
+    keep_span_k(K, K_READING, r->order, (size_t)(n > 0 ? n : 1) * sizeof(int32_t));
     KEEP_FIX(r->order);
-    keep_span_of(K, r->analysis.mnemonic, (size_t)(n > 0 ? n : 1) * sizeof(int32_t));
+    keep_span_k(K, K_READING, r->analysis.mnemonic, (size_t)(n > 0 ? n : 1) * sizeof(int32_t));
     KEEP_FIX(r->analysis.mnemonic);
     if (K->pass && keep_in(K, r->analysis.state))
         r->analysis.state = NULL;   /* not read again: made again by hw_analyze */
@@ -864,7 +910,7 @@ static void keep_budget(keeper *K, hw_budget *b)
         KEEP_FIX(b->pending[i]);
     }
     for (int i = 0; i < b->ncompared; i++) {
-        keep_span_of(K, b->compared[i].seed, (size_t)(b->compared[i].n > 0 ? b->compared[i].n : 1) * sizeof(int32_t));
+        keep_span_k(K, K_BUDGET, b->compared[i].seed, (size_t)(b->compared[i].n > 0 ? b->compared[i].n : 1) * sizeof(int32_t));
         KEEP_FIX(b->compared[i].seed);
         keep_key(K, b->compared[i].line);
         KEEP_FIX(b->compared[i].line);
@@ -909,7 +955,11 @@ static int hw_keep(hw_ctx *ctx, uint8_t *mark, hw_seed_reading **readings, int n
     if (ctx->search.failed || !mark || mark >= top)
         return 0;
     hw_arena a = hw_scratch(ctx);
+#ifdef HW_MEMORY_STATS
+    keeper K = {ctx, mark, top, 0, NULL, 0, 512, NULL, 0, 384, 0, {0}};
+#else
     keeper K = {ctx, mark, top, 0, NULL, 0, 512, NULL, 0, 384, 0};
+#endif
     K.spans = hw_take(&a, (size_t)K.cap * sizeof(keep_span));
     K.seen = hw_take(&a, (size_t)K.seen_cap * sizeof(keep_seen));
     keep_span *tmp = hw_take(&a, (size_t)K.cap * sizeof(keep_span));
@@ -972,6 +1022,10 @@ static int hw_keep(hw_ctx *ctx, uint8_t *mark, hw_seed_reading **readings, int n
     if (ctx->search.high)
         hw_stat_take(ctx->search.high, mark, total, __FILE__, __LINE__);
     fprintf(stderr, "KEEP %d %d %d %ld %ld\n", found, m, objects, (long)(top - mark), (long)total);
+    fprintf(stderr, "KEEPKINDS");   /* crop memo fpcheck key layout entry pool pending code words reading budget */
+    for (int k = 0; k < K_KINDS; k++)
+        fprintf(stderr, " %ld", K.kind_bytes[k]);
+    fprintf(stderr, "\n");
 #endif
 #endif
     /* the tables of the last search point into the region: a later search makes its own */

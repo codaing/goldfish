@@ -43,6 +43,9 @@ static inline hw_arena hw_arena_of(void *buffer, size_t size)
    requests live at the peak of each part of the block can be printed */
 void hw_stat_take(uint8_t **high, const uint8_t *start, size_t bytes, const char *file, int line);
 void hw_stat_shrink(uint8_t **high, const uint8_t *start, size_t kept);
+void hw_stat_box(void);
+void hw_stat_rewind(uint8_t **high, const uint8_t *mark);
+void hw_stat_fail(uint8_t **high, size_t bytes, size_t left, const char *file, int line);
 #define HW_SITE_ARGS , const char *file, int line
 #define HW_SITE_PASS , file, line
 #define hw_take(a, bytes) hw_take_at((a), (bytes), __FILE__, __LINE__)
@@ -59,6 +62,10 @@ static inline void *hw_take_at(hw_arena *a, size_t bytes HW_SITE_ARGS)
 {
     bytes = (bytes + 7) & ~(size_t)7;
     if (a->failed || bytes > a->left) {
+#ifdef HW_MEMORY_STATS
+        if (!a->failed)   /* bench builds: the first request that did not fit, its size and the room left */
+            hw_stat_fail(a->high, bytes, a->left, file, line);
+#endif
         a->failed = 1;
         return NULL;
     }
@@ -81,6 +88,10 @@ static inline void hw_give_back(hw_arena *a, void *p, size_t bytes)
     if (p && !a->failed && (uint8_t *)p + bytes == a->next) {
         a->next = p;
         a->left += bytes;
+#ifdef HW_MEMORY_STATS
+        if (a->high)
+            hw_stat_shrink(a->high, p, 0);   /* the record of the request removed */
+#endif
     }
 }
 
@@ -105,6 +116,10 @@ static inline void hw_rewind(hw_arena *a, uint8_t *mark)
     if (mark && !a->failed && mark <= a->next) {
         a->left += (size_t)(a->next - mark);
         a->next = mark;
+#ifdef HW_MEMORY_STATS
+        if (a->high)
+            hw_stat_rewind(a->high, mark);   /* the records of the requests given back removed */
+#endif
     }
 }
 

@@ -1,29 +1,21 @@
 {
   "name": "haller",
   "version": "0.0.0",
-  "description": "Haller-2 Lite int8 detector and reader plus Haller's page detection, layout and search engine.",
+  "description": "Haller-2 lite: the Haller handwritten-seed reader with 8-bit networks and memory-saving options (vendored from https://github.com/haller-project/seedsigner-haller, branch haller-2-lite; see SOURCE). The engine options are set by the env that uses it (platformio.ini, [haller] options).",
   "license": "MIT",
   "build": {
     "srcDir": "native",
-    "includeDir": "native/int8",
+    "includeDir": "native",
     "srcFilter": [
-      "+<handwriting.c>",
-      "+<harness.c>",
-      "+<hw_*.c>",
-      "+<int8/hw8.c>"
+      "+<*.c>",
+      "+<int8/hw8.c>",
+      "+<int8/hw8_bench.c>",
+      "+<int8/hw8_motion.c>"
     ],
     "flags": [
       "-O2",
       "-ffp-contract=off",
-      "-DHW8_GROUP=2",
-      "-DHW_LEAN_SEARCH",
-      "-DHW_BOX_CAPACITY=80",
-      "-DHW_MAPS_VALUES=4096",
-      "-DHW_LINK_Q=8",
-      "-DHW_LINE_MEMOS=1",
-      "-DHW_DETECTOR_WIDTH=224",
-      "-DHW_DETECTOR_HEIGHT=160",
-      "-DHW_LEAN_RESAMPLE"
+      "-DHW8_GROUP=2"
     ]
   }
 }

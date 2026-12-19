@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "handwriting.h"
 #include "harness.h"
@@ -41,28 +42,48 @@ enum { HW_LINE_FINGERPRINT, HW_LINE_CODE, HW_LINE_OTHER_TEXT, HW_LINE_ROLES };
 
 /* A box of the search, identified by its index in the table of the context (ctx->boxes). */
 typedef struct {
-    double ux, uy, a0, a1, c, h, score;
+#ifndef HW_LEAN_SEARCH
+    double ux, uy;                /* direction of the text (the detection's) */
+#else
+    const double *u;              /* board: the direction of the text (ux, uy), shared by the boxes of a detection
+                                     (ctx->dirs) */
+#endif
+    double a0, a1, c, h, score;
 #ifndef HW_LEAN_SEARCH
     int64_t pixels;
 #endif
     double ink;                   /* length of the ink along the text when the span was widened past it, else NaN */
+#ifndef HW_LEAN_SEARCH
     double cover[HW_LINE_ROLES];  /* share of the kernel on each line channel (0 for a channel absent) */
+#endif
     double k;                     /* slope of the center line of a slanted box (slanted = 1) */
 #ifndef HW_LEAN_SEARCH
     int slanted;
 #else
-    /* board: the same values in narrower fields (120 bytes per box instead of 136): the pixels of a box are at most
+    /* board (80 bytes per box instead of 136): the same values in narrower fields: the pixels of a box are at most
        those of the photo (HALLER_MAX_SIDE squared fits in 32 bits), box indices are below HW_BOX_CAPACITY (at most
-       32,767 here), crop sides below HALLER_MAX_SIDE. What the search keeps per box in tables of the box capacity on
-       the desktop (ctx->stats, ctx->fitted), valid when its generation is the search's (ctx->search_gen); a copy of a
-       box starts with none. */
-    uint8_t *stats_pixels;        /* the crop of the ink statistics */
+       32,767 here). The fitted box, kept in a table of the box capacity on the desktop (ctx->fitted), is kept in the
+       box, valid when its generation is the search's (ctx->search_gen); a copy of a box starts with none. The crops
+       of the ink statistics are cut again at each use (hw_search.c), not kept. */
     int32_t pixels;
-    int16_t stats_rows, stats_cols, fitted;
-    uint16_t stats_gen, fitted_gen;
+    int16_t fitted;
+    uint16_t fitted_gen;
     uint8_t slanted;
+    uint8_t on_line;              /* bit r: share of the kernel on line channel r above cover_share (the only test
+                                     made on the share, computed when the box is decoded) */
 #endif
 } hw_obox;
+
+/* the direction of the text of a box */
+#ifdef HW_LEAN_SEARCH
+#define HW_UX(b) ((b)->u[0])
+#define HW_UY(b) ((b)->u[1])
+#else
+#define HW_UX(b) ((b)->ux)
+#define HW_UY(b) ((b)->uy)
+#endif
+/* HW_LEAN_SEARCH: detections decoded per photo (the whole photo, then the region of the document); one more fails */
+#define HW_DIRS 4
 
 /* a list of boxes (or of other indices), in the arena */
 typedef struct {
@@ -86,9 +107,16 @@ typedef struct {
     int32_t *start;               /* HW_MV_LISTS x mh: first value of each list on each row */
     float *values;
     int capacity, used, peak, overflow;
-    hw_link_t *link;              /* mh x mw */
+    hw_link_t *link;              /* mh x mw; HW_LINK_CODED: given back once coded (NULL) */
+#ifdef HW_LINK_CODED
+    hw_link_map *link_code;       /* board: the link map coded by hw_link_encode after the decoding, or NULL */
+    size_t link_code_bytes;
+#endif
     float *row;                   /* HW_DETECTOR_OUTPUTS x mw: the row being received */
     int rows;                     /* rows complete */
+#ifdef HW_LEAN_SEARCH
+    int8_t slot[HW_MS_MASKS];     /* place of each mask in `mask` (-1: given back after the decoding) */
+#endif
 } hw_maps;
 
 typedef struct hw_det {
@@ -101,10 +129,19 @@ typedef struct hw_det {
     int frame_side[4];            /* 0: (0, -1), 1: (0, 1), 2: (-1, 0), 3: (1, 0) */
     double frame_at[4];
     hw_ids words, numbers, set_aside, lines[HW_LINE_ROLES];
+#ifdef HW_LEAN_SEARCH
+    int cards;                    /* card kernels: runs in raster order, run ends (cumulated, without a leading 0) */
+    hw_run *card_runs;
+    int32_t *card_ends;
+#else
     int cards;                    /* card kernels: pixels ((y, x) pairs), ends (cumulated, without a leading 0) */
     hw_px *card_pixels;
     int32_t *card_ends;
+#endif
     double *card_centers;         /* hw_card_centers */
+#ifdef HW_LEAN_SEARCH
+    int too_small;                /* hw_det_too_small, computed before the map store is cut down */
+#endif
     int reassigned;
     struct hw_det *first;         /* detection on the whole photo when this one is on the document region */
 } hw_det;
@@ -177,7 +214,12 @@ typedef struct {
     int memo_bare;                /* 1: new memo entries keep no copy of their pixels (never found again) */
     hw_obox *boxes;               /* boxes of the search of the photo (read by HW_BOX) */
     int nboxes, box_capacity;
+    int det_boxes;                /* HW_LEAN_SEARCH: boxes of the table once the detection is made (the later ones are
+                                     copies made by a search, read by that search only) */
     const uint8_t *photo;         /* the photo read, gray, pw x ph */
+#ifdef HW_ROW_SOURCE
+    hw_rowsrc *rows;              /* NULL, or the rows of the photo read from this source (photo NULL) */
+#endif
     int pw, ph;
     hw_det *det;                  /* detections of the photo (NULL until made) */
     int fill;                     /* gray of the paper: median of the photo reduced 16 times */
@@ -194,8 +236,16 @@ typedef struct {
     long reader_runs, reader_columns;   /* bench: runs of the reader and their columns in this reading */
 #endif
     uint16_t search_gen;          /* HW_LEAN_SEARCH: the number of the search (the boxes' stats and fitted box) */
-    hw_stats_crop stats_slot;     /* HW_LEAN_SEARCH: the stats crop of the last box asked (stats_crop) */
+#ifdef HW_LEAN_SEARCH
+    double dirs[HW_DIRS][2];      /* the direction of the text of each detection decoded (read by its boxes) */
+    int ndirs;
+#endif
     int analysis_whole;           /* hw_analyze keeps the whole state of an analysis (the memory of a review) */
+#ifdef HW_LEAN_SEARCH
+    int analysis_keep;            /* board: hw_analyze keeps the compact state in the search part (read later only to
+                                     put the most probable valid seeds of a layout into its pool); else the state stays
+                                     in the scratch part and out->state is NULL */
+#endif
     int words_only;               /* 0: a seed (seed_lengths, BIP39 checksum, fingerprint, Word Check Code); n: the
                                      first n words of a seed of n + 1 words (haller_read_words): n or n + 1 words
                                      found, no checksum, no fingerprint, no Word Check Code */
@@ -224,6 +274,10 @@ int hw_ctx_init(hw_ctx *ctx, const hw_settings *s, const hw_engine *e, void *buf
                 size_t search_size, void *scratch, size_t scratch_size);
 void hw_ctx_clear(hw_ctx *ctx);
 int hw_ctx_photo(hw_ctx *ctx, const uint8_t *photo, int pw, int ph);
+#ifdef HW_ROW_SOURCE
+/* hw_ctx_photo for a photo given by a row source (src->w x src->h, kept by the caller during the reading) */
+int hw_ctx_rows(hw_ctx *ctx, hw_rowsrc *src);
+#endif
 /* The arenas of the context record in `marks` the highest end of what they hand out, from now on and for what they
    handed out already (after hw_ctx_init). */
 void hw_ctx_marks(hw_ctx *ctx, hw_marks *marks);
@@ -259,7 +313,7 @@ void hw_ctx_callbacks(hw_ctx *ctx, void (*step)(void *, double), void (*stage)(v
 #endif
 #ifdef HW_LEAN_SEARCH
 _Static_assert(HW_BOX_CAPACITY <= 32767, "HW_LEAN_SEARCH keeps box indices in 16 bits");
-_Static_assert(sizeof(hw_obox) <= 120, "hw_obox of HW_LEAN_SEARCH: 120 bytes");
+_Static_assert(sizeof(hw_obox) <= 80, "hw_obox of HW_LEAN_SEARCH: 80 bytes");
 #endif
 
 /* the value returned by a function of the harness that fails (memory exhausted, invalid input) */
@@ -278,6 +332,16 @@ int hw_line_outputs(hw_ctx *ctx, const uint8_t *pixels, int w, int h, int scores
  * NULL if that memory is exhausted.
  */
 const hw_line_memo *hw_memo_keep(hw_ctx *ctx, const hw_line_memo *m);
+
+#ifdef HW_LEAN_SEARCH
+/*
+ * Board: the outputs of a crop read before, without a copy kept: its memo entry found by the crop's hash and size, or,
+ * when the memo was emptied meanwhile, the crop cut again (rows top .. top + h of `crop`, w columns) and read again.
+ * 0 and *out (valid until the next call that may read a crop), < 0 on error or when the crop has no ink or another hash.
+ */
+int hw_memo_again(hw_ctx *ctx, uint64_t hash, int w, int h, const struct hw_crop *crop, int top,
+                  const hw_line_memo **out);
+#endif
 
 /*
  * The log-likelihood ratio of the crop read as a fingerprint against the other text: 1 and *llr if the crop has ink,
@@ -376,17 +440,69 @@ typedef struct hw_layout_s {
 
 #define HW_CANDIDATES 30          /* bound of the setting candidates: readings kept per word */
 
+/* a word of the dictionary in a word reading: its BIP39 index (0 to 2047); 16 bits on the board */
+#ifdef HW_LEAN_SEARCH
+typedef int16_t hw_word_id;
+#else
+typedef int32_t hw_word_id;
+#endif
+
+/* the crop of a word reading. Board (HW_RECUT_CROPS with HW_LEAN_SEARCH): such a crop keeps no pixels and is cut again
+   from its quad, so it is held as a pointer to the quad of its layout (l->quads) with its size and fill: 16 bytes on a
+   32-bit device instead of a hw_crop (120). hw_word_crop_get gives back the hw_crop it was made from, field for field. */
+#if defined(HW_RECUT_CROPS) && defined(HW_LEAN_SEARCH)
+#define HW_WORD_CROP_QUAD 1
+typedef struct {
+    const double *quad;           /* the 8 corner values in the layout's quads, or NULL for a crop of zeros */
+    int16_t w, h, fill, framed;
+} hw_word_crop;
+#else
+typedef hw_crop hw_word_crop;
+#endif
+
 /* the reading of a word: candidates (BIP39 indices, calibrated scores), abbreviated ones, fit, the crop */
 typedef struct hw_word_reading_s {
     int ink;
     int n;
-    int32_t word[HW_CANDIDATES];
-    double score[HW_CANDIDATES];
     int nabbreviated;
-    int32_t abbreviated[2 * HW_CANDIDATES];
+    hw_word_id word[HW_CANDIDATES];
+    double score[HW_CANDIDATES];
+    hw_word_id abbreviated[2 * HW_CANDIDATES];
     double fit;
-    hw_crop image;
+    hw_word_crop image;
 } hw_word_reading;
+
+/* the crop of a word reading as a hw_crop, and the crop c (cut from quad, the layout's quad of the word) put in one */
+static inline void hw_word_crop_get(const hw_word_crop *c, hw_crop *out)
+{
+#ifdef HW_WORD_CROP_QUAD
+    memset(out, 0, sizeof *out);
+    if (!c->quad)
+        return;
+    out->w = c->w;
+    out->h = c->h;
+    out->box = -1;
+    out->framed = c->framed;
+    memcpy(out->quad, c->quad, sizeof out->quad);
+    out->fill = c->fill;
+#else
+    *out = *c;
+#endif
+}
+
+static inline void hw_word_crop_put(hw_word_crop *c, const hw_crop *crop, const double *quad)
+{
+#ifdef HW_WORD_CROP_QUAD
+    c->quad = quad;
+    c->w = (int16_t)crop->w;
+    c->h = (int16_t)crop->h;
+    c->fill = (int16_t)crop->fill;
+    c->framed = (int16_t)crop->framed;
+#else
+    (void)quad;
+    *c = *crop;
+#endif
+}
 
 /* the seed analysis of a reading: its state (harness.c), status (0 invalid, 1 uncertain, 2 valid), seed */
 typedef struct {
@@ -465,27 +581,6 @@ extern const char *const hw_bip39_words[2048];
 #define HW_PENDING 8
 #define HW_COMPARED 64
 
-/* the reading of a crop as a fingerprint: 8 digits (ll, digits), and with shifts 7 and 9 digits */
-typedef struct {
-    const hw_line_memo *memo;
-    double ll, digits[8 * 16];
-    int shifts;
-    double ll7, digits7[7 * 16], ll9, digits9[9 * 16];
-} hw_fp_reading;
-
-enum { HW_FP_UNCHECKED = 0, HW_FP_VERIFIED = 1, HW_FP_MISMATCH = 2 };
-
-/* the fingerprint read on the line (readings of its crops) and its check against the seeds */
-typedef struct hw_fp_check {
-    int n;
-    hw_fp_reading readings[HW_FP_READINGS];
-    double digits[8 * 16];
-    char text[9];
-    int status, checked, rank;
-    double match_probability;
-    char matched[9];
-} hw_fp_check;
-
 /* a line in the budget: the sizes and bytes of its crops */
 typedef struct {
     int n, w[HW_FP_READINGS], h[HW_FP_READINGS];
@@ -497,6 +592,58 @@ typedef struct {
     int fill[HW_FP_READINGS], top[HW_FP_READINGS];
 #endif
 } hw_line_key;
+
+/* the reading of a crop as a fingerprint: 8 digits (ll, digits), and with shifts 7 and 9 digits */
+#ifdef HW_LEAN_SEARCH
+/* board: neither the digit probabilities (3 KB per reading) nor a copy of the reader outputs (classes x frames floats)
+   are kept. The reading holds the hash of its crop and its index in the check's line key: the outputs are found again
+   in the memo by hash and size, or the crop is cut again from the key and read again when the memo was emptied
+   meanwhile (hw_memo_again); the digit probabilities are computed again from them. Same values. */
+typedef struct {
+    uint64_t hash;
+    int part;                     /* the crop's index in the line key of the check */
+    double ll;
+    int shifts;
+    double ll7, ll9;
+} hw_fp_reading;
+#else
+typedef struct {
+    const hw_line_memo *memo;
+    double ll, digits[8 * 16];
+    int shifts;
+    double ll7, digits7[7 * 16], ll9, digits9[9 * 16];
+} hw_fp_reading;
+#endif
+
+enum { HW_FP_UNCHECKED = 0, HW_FP_VERIFIED = 1, HW_FP_MISMATCH = 2 };
+
+/* the fingerprint read on the line (readings of its crops) and its check against the seeds */
+#ifdef HW_LEAN_SEARCH
+/* board: the readings last, the check taken with room for the crops of its lines only (HW_FP_CHECK_SIZE) and kept
+   with its n readings only */
+typedef struct hw_fp_check {
+    int n;
+    const hw_line_key *key;       /* the crops of the readings */
+    double digits[8 * 16];
+    char text[9];
+    int status, checked, rank;
+    double match_probability;
+    char matched[9];
+    hw_fp_reading readings[HW_FP_READINGS];
+} hw_fp_check;
+#define HW_FP_CHECK_SIZE(k) (offsetof(hw_fp_check, readings) + (size_t)(k) * sizeof(hw_fp_reading))
+#else
+typedef struct hw_fp_check {
+    int n;
+    hw_fp_reading readings[HW_FP_READINGS];
+    double digits[8 * 16];
+    char text[9];
+    int status, checked, rank;
+    double match_probability;
+    char matched[9];
+} hw_fp_check;
+#define HW_FP_CHECK_SIZE(k) sizeof(hw_fp_check)
+#endif
 
 /* a fingerprint check left pending, its candidates compared when the budget allows */
 typedef struct {
@@ -556,6 +703,30 @@ typedef struct {
 /* boxes and detections (hw_search.c) */
 int hw_box_new(hw_ctx *ctx);
 int hw_box_copy(hw_ctx *ctx, int id);
+#if defined(HW_MEMORY_STATS) && defined(HW_LEAN_SEARCH)
+/* bench builds: the call site of each copy noted (the boxes live at the search need's peak, per site: NEEDBOX) */
+void hw_stat_box_site(int box, const char *file, int line);
+#define hw_box_copy(ctx, id) hw_box_copy_noted((ctx), (id), __FILE__, __LINE__)
+static inline int hw_box_copy_noted(hw_ctx *ctx, int id, const char *file, int line)
+{
+    const int c = (hw_box_copy)(ctx, id);
+    if (c >= 0)
+        hw_stat_box_site(c, file, line);
+    return c;
+}
+#endif
+void hw_boxes_back(hw_ctx *ctx, int n);
+/* a trial dropped (board, HW_LEAN_SEARCH): the search part and the box table cut back to where they were before it
+   (HW_TRIAL_MARK(name) taken before the trial), when nothing kept refers to what the trial made; no-ops on the
+   desktop */
+#ifdef HW_LEAN_SEARCH
+void hw_trial_back(hw_ctx *ctx, uint8_t *mark, int n);
+#define HW_TRIAL_MARK(name) uint8_t *const name##_mark = ctx->search.next; const int name##_boxes = ctx->nboxes
+#define HW_TRIAL_BACK(name) hw_trial_back(ctx, name##_mark, name##_boxes)
+#else
+#define HW_TRIAL_MARK(name)
+#define HW_TRIAL_BACK(name) ((void)0)
+#endif
 void hw_box_quad(const hw_obox *b, const double *margins, double *q);
 void hw_box_center(const hw_obox *b, double *x, double *y);
 hw_ids hw_ids_take(hw_ctx *ctx, int n);
@@ -586,6 +757,11 @@ int hw_ink_extend(hw_ctx *ctx, const hw_det *d, const hw_cols *cols, const hw_id
 
 /* lines, columns, grids of the boxes (hw_layout.c) */
 int hw_copies(hw_ctx *ctx, const hw_ids *boxes, hw_ids *out);
+#if defined(HW_MEMORY_STATS) && defined(HW_LEAN_SEARCH)
+/* bench builds: the copies of hw_copies noted with the call site of hw_copies */
+int hw_copies_noted(hw_ctx *ctx, const hw_ids *boxes, hw_ids *out, const char *file, int line);
+#define hw_copies(ctx, boxes, out) hw_copies_noted((ctx), (boxes), (out), __FILE__, __LINE__)
+#endif
 int hw_word_count(const hw_cols *cols);
 int hw_valid_count(const hw_ctx *ctx, int n);
 int hw_group_boxes(hw_ctx *ctx, const hw_ids *boxes, hw_cols *out);
@@ -642,7 +818,9 @@ int hw_det_decode(hw_ctx *ctx, hw_det *d);
    hw_maps_value: the value of list v at (y, x) (its mask set there); hw_maps_components: the connected components
    (8 neighbours) of mask k with at least `least` pixels, numbered by their first pixel in raster order, their (y, x)
    pixels one after the other in raster order and their cumulated ends (without a leading 0) in out_arena, work in
-   scratch; their count or -1. hw_card_label: 1 + the card kernel of the detection holding pixel (y, x), else 0. */
+   scratch; their count or -1. hw_maps_component_runs: the same components as runs (each component's runs in raster
+   order, which lists its pixels in the same order), run ends and pixel ends (both cumulated, without a leading 0) in
+   out_arena. hw_card_label: 1 + the card kernel of the detection holding pixel (y, x), else 0. */
 #if !defined(HW_MAPS_CAPACITY) && defined(HW_MAPS_VALUES)   /* a board build: a fixed number of values */
 #define HW_MAPS_CAPACITY(mh, mw) ((void)(mh), (void)(mw), (int)(HW_MAPS_VALUES))
 #endif
@@ -661,7 +839,25 @@ int hw_maps_bit(const hw_maps *m, int k, int y, int x);
 float hw_maps_value(const hw_maps *m, int v, int y, int x);
 int hw_maps_components(const hw_maps *m, int k, int least, hw_arena *scratch, hw_arena *out_arena,
                        hw_px **pixels, int32_t **ends);
+int hw_maps_component_runs(const hw_maps *m, int k, int least, hw_arena *scratch, hw_arena *out_arena, hw_run **runs,
+                           int32_t **run_ends, int32_t **ends);
 int hw_card_label(const hw_det *d, int y, int x);
+#ifdef HW_LEAN_SEARCH
+/* board: after the decoding, the store keeps only what the search reads (the link map, the card and written masks);
+   the masks kept moved to the start of `mask` (hw_maps_keep_masks). hw_det_too_small (hw_words.c): 1 when the
+   words are too small to be read, 0 if not, < 0 on error */
+void hw_maps_keep_masks(hw_maps *m);
+int hw_det_too_small(hw_ctx *ctx, const hw_det *d);
+#endif
+/* the link map of a detection as the search reads it. HW_LINK_CODED (board): hw_det_code_link codes the link map of a
+   store over its own place (hw_link_encode, through the scratch part) once the maps are decoded, and gives the map
+   back (m->link NULL); 0, or HW_FAIL */
+#ifdef HW_LINK_CODED
+int hw_det_code_link(hw_ctx *ctx, hw_maps *m);
+#define HW_DET_LINK(d) ((const hw_link_map *)(d)->maps->link_code)
+#else
+#define HW_DET_LINK(d) ((const hw_link_map *)(d)->maps->link)
+#endif
 /* hw_card_of on the cards of the detection */
 int hw_det_card_of(const hw_det *d, double x, double y, double shrink);
 

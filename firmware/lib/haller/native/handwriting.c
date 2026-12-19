@@ -1077,7 +1077,7 @@ int hw_network_logits(const hw_network *net, const uint8_t *img, int width, void
 {
 #if defined(HW8_BENCH)
     {
-        const int frames = hw8_bench_reader_logits(img, width, out);
+        const int frames = hw8_bench_reader_logits(img, width, out, NULL, 0);
         if (frames > 0)
             return frames;
     }
@@ -2206,11 +2206,19 @@ typedef struct {
     int32_t parent, option;
 } beam_entry;
 
+/* a beam entry once its level is kept: its parent in the previous level and its reading, the log-probability of
+   the last two levels only (the sums of a level are read by the next one alone, those of the last one at the end) */
+typedef struct {
+    int16_t parent, option;   /* width and stride at most 32,767 (hw_analysis_run) */
+} beam_link;
+
 size_t hw_seed_beam_work_size(int positions, int stride, int width)
 {
-    /* levels (positions x width), candidates and merge buffer (width x stride each), words of one seed */
-    return ((size_t)positions * width + 2 * (size_t)width * stride) * sizeof(beam_entry)
-        + (size_t)positions * sizeof(int32_t);
+    /* candidates and merge buffer (width x stride entries each), log-probabilities of two levels (2 x width),
+       links of every level (positions x width), words of one seed; the doubles come before the 4-byte links so
+       that they stay 8-byte aligned whatever positions x width is */
+    return 2 * (size_t)width * stride * sizeof(beam_entry) + 2 * (size_t)width * sizeof(double)
+        + (size_t)positions * width * sizeof(beam_link) + (size_t)positions * sizeof(int32_t);
 }
 
 /* stable sort by decreasing logp (bottom-up merge sort, tmp of n entries) */
@@ -2235,18 +2243,20 @@ int hw_seed_beam(int positions, int stride, const int32_t *counts, const int32_t
                  int width, double max_log_ratio, int checksum, double *out_logp, double *out_p, int32_t *out_options,
                  uint8_t *out_valid, double *valid_sums, double *beam_sums, void *work)
 {
-    beam_entry *levels = work, *cand = levels + (size_t)positions * width, *tmp = cand + (size_t)width * stride;
-    int32_t *seed = (int32_t *)(tmp + (size_t)width * stride);
-    beam_entry first = {0.0, -1, -1};
-    const beam_entry *beam = &first;
+    beam_entry *cand = work, *tmp = cand + (size_t)width * stride;
+    double *sums = (double *)(tmp + (size_t)width * stride);   /* two levels: sums[0..width), [width..2 width) */
+    beam_link *levels = (beam_link *)(sums + 2 * (size_t)width);   /* after the doubles: no padding needed */
+    int32_t *seed = (int32_t *)(levels + (size_t)positions * width);
+    double first = 0.0;
+    const double *beam = &first;   /* log-probabilities of the previous level */
     int size = 1;
     for (int k = 0; k < positions; k++) {
         const double *v = logq + (size_t)k * stride;
-        const double floor = beam[0].logp + v[0] - max_log_ratio;
+        const double floor = beam[0] + v[0] - max_log_ratio;
         int m = 0;
         for (int i = 0; i < size; i++)
             for (int j = 0; j < counts[k]; j++) {
-                const double s = beam[i].logp + v[j];
+                const double s = beam[i] + v[j];
                 if (s >= floor) {
                     cand[m].logp = s;
                     cand[m].parent = i;
@@ -2256,22 +2266,27 @@ int hw_seed_beam(int positions, int stride, const int32_t *counts, const int32_t
             }
         sort_desc(cand, tmp, m);
         size = m < width ? m : width;
-        beam_entry *level = levels + (size_t)k * width;
-        memcpy(level, cand, (size_t)size * sizeof *level);
-        beam = level;
+        beam_link *level = levels + (size_t)k * width;
+        double *level_sums = sums + (size_t)(k & 1) * width;   /* not the previous level's half, read above */
+        for (int i = 0; i < size; i++) {
+            level[i].parent = (int16_t)cand[i].parent;
+            level[i].option = (int16_t)cand[i].option;
+            level_sums[i] = cand[i].logp;
+        }
+        beam = level_sums;
     }
     memset(valid_sums, 0, (size_t)positions * stride * sizeof(double));
     memset(beam_sums, 0, (size_t)positions * stride * sizeof(double));
     for (int i = 0; i < size; i++) {
         int at = i;
         for (int k = positions - 1; k >= 0; k--) {
-            const beam_entry *e = levels + (size_t)k * width + at;
+            const beam_link *e = levels + (size_t)k * width + at;
             out_options[(size_t)i * positions + k] = e->option;
             seed[k] = words[(size_t)k * stride + e->option];
             at = e->parent;
         }
-        const double p = hw_exp(beam[i].logp);   /* correctly rounded, independent of the C library */
-        out_logp[i] = beam[i].logp;
+        const double p = hw_exp(beam[i]);   /* correctly rounded, independent of the C library */
+        out_logp[i] = beam[i];
         out_p[i] = p;
         out_valid[i] = (uint8_t)(checksum ? checksum_ok(seed, positions) : 1);
         for (int k = 0; k < positions; k++) {
@@ -2559,22 +2574,33 @@ static void rs_hrow(const uint8_t *row, int ow, int kh, const int *bh, const int
 size_t hw_resample_stream_size(int w, int h, int ow, int oh, int filter)
 {
     const size_t kh = (size_t)rs_ksize(w, ow, filter), kv = (size_t)rs_ksize(h, oh, filter);
-    return (kh * ow + kv * oh) * (sizeof(double) + sizeof(int32_t)) + 2 * (size_t)(ow + oh) * sizeof(int)
-           + (size_t)ow * kv + 16;
+    return (kh * ow + kv * oh) * sizeof(int32_t) + 2 * (size_t)(ow + oh) * sizeof(int) + (size_t)ow * kv + 16;
+}
+
+size_t hw_resample_stream_temp_size(int w, int h, int ow, int oh, int filter)
+{
+    const size_t kh = (size_t)rs_ksize(w, ow, filter), kv = (size_t)rs_ksize(h, oh, filter);
+    return (kh * ow + kv * oh) * sizeof(double);
 }
 
 int hw_resample_stream_init(hw_resample_stream *st, const uint8_t *in, int w, int h, int stride, int ow, int oh,
-                            int filter, void *work)
+                            int filter, void *work, void *temp)
 {
-    if (w < 1 || h < 1 || ow < 1 || oh < 1 || stride < w || (filter != 0 && filter != 1) || !work)
+    if (w < 1 || h < 1 || ow < 1 || oh < 1 || stride < w || (filter != 0 && filter != 1) || !work || !temp)
         return -1;
     const int kh = rs_ksize(w, ow, filter), kv = rs_ksize(h, oh, filter);
-    double *kkh = work, *kkv = kkh + (size_t)kh * ow;
-    int32_t *ikh = (int32_t *)(kkv + (size_t)kv * oh), *ikv = ikh + (size_t)kh * ow;
+    /* the integer coefficients, bounds and ring in work; the double coefficients they are rounded from in temp,
+       not read after this call */
+    double *kkh = temp, *kkv = kkh + (size_t)kh * ow;
+    int32_t *ikh = work, *ikv = ikh + (size_t)kh * ow;
     int *bh = (int *)(ikv + (size_t)kv * oh), *bv = bh + 2 * ow;
     rs_coeffs(w, ow, filter, kh, kkh, ikh, bh);
     rs_coeffs(h, oh, filter, kv, kkv, ikv, bv);
     st->in = in;
+#ifdef HW_ROW_SOURCE
+    st->src = NULL;
+    st->x0 = st->y0 = 0;
+#endif
     st->w = w, st->h = h, st->stride = stride, st->ow = ow, st->oh = oh, st->kh = kh, st->kv = kv;
     st->ikh = ikh, st->ikv = ikv, st->bh = bh, st->bv = bv;
     st->ring = (uint8_t *)(bv + 2 * oh);
@@ -2595,9 +2621,15 @@ int hw_resample_stream_row(hw_resample_stream *st, int yy, uint8_t *out)
         const int y0 = st->bv[st->next * 2], n = st->bv[st->next * 2 + 1];
         if (n > kv || y0 < st->done - kv)
             return -1;
-        for (; st->done < y0 + n; st->done++)
-            rs_hrow(st->in + (size_t)st->done * st->stride, ow, st->kh, st->bh, st->ikh,
-                    st->ring + (size_t)(st->done % kv) * ow);
+        for (; st->done < y0 + n; st->done++) {
+#ifdef HW_ROW_SOURCE
+            const uint8_t *row = st->src ? hw_rowsrc_row(st->src, st->y0 + st->done) + st->x0
+                                         : st->in + (size_t)st->done * st->stride;
+#else
+            const uint8_t *row = st->in + (size_t)st->done * st->stride;
+#endif
+            rs_hrow(row, ow, st->kh, st->bh, st->ikh, st->ring + (size_t)(st->done % kv) * ow);
+        }
     }
     const int ymin = st->bv[yy * 2], ymax = st->bv[yy * 2 + 1];
     const int32_t *k = &st->ikv[(size_t)yy * kv];
@@ -2690,3 +2722,101 @@ int hw_resample_l(const uint8_t *in, int w, int h, int ow, int oh, int filter, v
     }
     return 0;
 }
+
+#ifdef HW_ROW_SOURCE
+/* ---------- row source of the photo ---------- */
+
+int hw_rowsrc_init(hw_rowsrc *s, int (*fn)(void *, int, int, uint8_t *), void *user, int w, int h, uint8_t *band,
+                   size_t band_size)
+{
+    memset(s, 0, sizeof *s);
+    if (!fn || !band || w < 1 || h < 1)
+        return -1;
+    const size_t rows = band_size / (size_t)w / HW_ROW_ALIGN * HW_ROW_ALIGN;
+    if (rows < HW_ROW_ALIGN)
+        return -1;
+    s->fn = fn;
+    s->user = user;
+    s->band = band;
+    s->w = w;
+    s->h = h;
+    s->rows = rows > (size_t)h + HW_ROW_ALIGN ? h + HW_ROW_ALIGN : (int)rows;
+    return 0;
+}
+
+/* the band filled from row `start` (a multiple of HW_ROW_ALIGN); the rows it holds already are moved, not asked again */
+static void rowsrc_fetch(hw_rowsrc *s, int start)
+{
+    const int end = start + s->rows < s->h ? start + s->rows : s->h;
+    int y0 = start, y1 = end, at = 0;
+    if (s->b0 < s->b1 && start > s->b0 && start < s->b1) {
+        /* down the photo: the rows [start, b1) kept at the top of the band, the rows after them asked */
+        memmove(s->band, s->band + (size_t)(start - s->b0) * s->w, (size_t)(s->b1 - start) * s->w);
+        y0 = s->b1;
+        at = s->b1 - start;
+    } else if (s->b0 < s->b1 && start < s->b0 && end > s->b0) {
+        /* up the photo: the rows [b0, end) kept at the bottom of the band (end <= b1: the band held `rows` rows, or
+           the photo's last ones), the rows before them asked */
+        memmove(s->band + (size_t)(s->b0 - start) * s->w, s->band, (size_t)(end - s->b0) * s->w);
+        y1 = s->b0;
+    }
+    s->b0 = s->b1 = 0;
+    if (y0 < y1) {
+        s->calls++;
+        s->fetched += y1 - y0;
+        if (s->fn(s->user, y0, y1, s->band + (size_t)at * s->w)) {
+            s->failed = 1;
+            memset(s->band, 0, (size_t)s->w);
+            return;
+        }
+    }
+    s->b0 = start;
+    s->b1 = end;
+}
+
+const uint8_t *hw_rowsrc_miss(hw_rowsrc *s, int y)
+{
+    if (s->failed || y < 0 || y >= s->h) {
+        if (!s->failed) {
+            s->failed = 1;
+            s->b0 = s->b1 = 0;
+            memset(s->band, 0, (size_t)s->w);
+        }
+        return s->band;
+    }
+    int start;
+    if (y == s->b1) {
+        start = y - y % HW_ROW_ALIGN;   /* read in order: the rows that follow */
+    } else {
+        /* read out of order (a crop): the row in the middle of the band */
+        start = y - s->rows / 2;
+        if (start > s->h - s->rows)
+            start = s->h - s->rows;
+        if (start < 0)
+            start = 0;
+        start -= start % HW_ROW_ALIGN;
+        if (y >= start + s->rows)
+            start = y - y % HW_ROW_ALIGN;
+    }
+    rowsrc_fetch(s, start);
+    if (s->failed)
+        return s->band;
+    return s->band + (size_t)(y - s->b0) * s->w;
+}
+
+void hw_rowsrc_want(hw_rowsrc *s, int y0, int y1)
+{
+    if (s->failed)
+        return;
+    if (y0 < 0)
+        y0 = 0;
+    if (y1 > s->h - 1)
+        y1 = s->h - 1;
+    if (y0 > y1 || (y0 >= s->b0 && y1 < s->b1))
+        return;
+    const int start = y0 - y0 % HW_ROW_ALIGN;
+    if (y1 - start + 1 > s->rows)
+        return;
+    rowsrc_fetch(s, start);
+}
+#endif

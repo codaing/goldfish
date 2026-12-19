@@ -3,17 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Haller-2 Lite detects the complete photo, including the document and individual word regions.
-// Haller's layout engine groups and orders the detected words. The result is kept as geometry only;
-// Goldfish still crops the words, presents the review UI, and validates the BIP-39 seed.
-//
-// The photo is grayscale, one byte per pixel. The detector fits the whole image into its input
-// while preserving aspect ratio, then refines the detection on the document region when useful.
-// Each detected word is expressed in a common, tilted coordinate system so the existing band
-// capture and strip extraction code can use it.
-//
-// Haller's page-level fingerprint and Word Check Code reading are not enabled here: Goldfish's
-// existing review and BIP-39 validation remain responsible for accepting the seed.
+// Legacy Goldfish page segmentation and strip geometry. The Haller-2 Lite whole-page reader
+// is wired directly into ui.cpp through src/haller/haller_glue.cpp; this module remains the
+// low-memory fallback if the camera-band JPEG cannot be prepared. Its Page geometry is used by
+// the original word-by-word review path only. BIP-39 checksum validation and seed construction
+// remain in Goldfish in either path.
 
 // Temporary detector/search buffers are wiped before return; Page holds only geometry.
 
@@ -41,6 +35,8 @@ typedef struct Page {
 extern "C" {
 #endif
 bool page_find(const uint8_t *gray, int w, int h, Page *page);
+// Low-memory legacy fallback used when the Haller whole-page path cannot start.
+bool page_find_legacy(const uint8_t *gray, int w, int h, Page *page);
 // Board path: the caller lends a disposable search arena (the camera still buffer after its
 // preview copy). The arena is wiped before return; the photo must remain valid during the call.
 bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page);

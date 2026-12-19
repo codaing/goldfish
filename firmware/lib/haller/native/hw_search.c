@@ -9,6 +9,32 @@
 #ifdef HW_DETECTOR_ORIENT
 #include <stdlib.h>
 #endif
+
+#ifdef HW8_IN_PLACE
+/* a device build: a row of a map of the detector into the store as it is computed, the height map brought to the
+   scale of the reference first (the same float32 product as on the whole map) */
+#define HW_MAPS_ROW_MAX 256
+typedef struct {
+    hw_maps *store;
+    int height_channel;
+    float factor;
+    int scale;
+} map_sink;
+
+static void sink_row(void *ctx, int row, int channel, const float *values)
+{
+    const map_sink *k = ctx;
+    if (k->scale && channel == k->height_channel) {
+        float scaled[HW_MAPS_ROW_MAX];
+        const int n = k->store->mw;
+        for (int i = 0; i < n; i++)
+            scaled[i] = values[i] * k->factor;
+        hw_maps_row(k->store, row, channel, scaled);
+        return;
+    }
+    hw_maps_row(k->store, row, channel, values);
+}
+#endif
 #ifdef HW_MAP_STATS
 #include <stdio.h>
 #endif
@@ -31,17 +57,35 @@ int hw_box_new(hw_ctx *ctx)
     hw_obox *b = &HW_BOX(ctx, ctx->nboxes);
     memset(b, 0, sizeof *b);
     b->ink = __builtin_nan("");
+#if defined(HW_MEMORY_STATS) && defined(HW_LEAN_SEARCH)
+    ctx->nboxes++;
+    hw_stat_box();
+    return ctx->nboxes - 1;
+#else
     return ctx->nboxes++;
+#endif
 }
 
+#ifdef HW_LEAN_SEARCH
+/* the table cut back to its first n boxes: the slots of the others go back to the search part (the table grows
+   down from its end, so they lie right above the arena's free space) */
+void hw_boxes_back(hw_ctx *ctx, int n)
+{
+    if (n < 0 || n >= ctx->nboxes)
+        return;
+    ctx->search.left += (size_t)(ctx->nboxes - n) * sizeof(hw_obox);
+    ctx->nboxes = n;
+}
+#endif
+
 /* a copy of box id appended to the table, or -1 when the table is full */
-int hw_box_copy(hw_ctx *ctx, int id)
+int (hw_box_copy)(hw_ctx *ctx, int id)
 {
     const int c = hw_box_new(ctx);
     if (c >= 0) {
         HW_BOX(ctx, c) = HW_BOX(ctx, id);
 #ifdef HW_LEAN_SEARCH
-        HW_BOX(ctx, c).stats_gen = HW_BOX(ctx, c).fitted_gen = 0;   /* kept by box index on the desktop: none */
+        HW_BOX(ctx, c).fitted_gen = 0;   /* kept by box index on the desktop: none */
 #endif
     }
     return c;
@@ -50,8 +94,8 @@ int hw_box_copy(hw_ctx *ctx, int id)
 /* the point at `a` along the text and `across` across it, in map coordinates */
 static void point(const hw_obox *b, double a, double across, double *x, double *y)
 {
-    *x = a * b->ux - across * b->uy;
-    *y = a * b->uy + across * b->ux;
+    *x = a * HW_UX(b) - across * HW_UY(b);
+    *y = a * HW_UY(b) + across * HW_UX(b);
 }
 
 /* the quad of the box widened by margins (along, top, bottom, in heights), its center line following the slope k
@@ -103,6 +147,32 @@ void hw_to_photo(const hw_det *d, double u, double v, double *x, double *y)
 }
 
 /* connected components of a map > 0 with at least `least` pixels: pixels (y, x) and cumulated ends */
+#ifdef HW_LEAN_SEARCH
+/* board: the kernels as runs (6 B per run instead of 4 B per pixel), their pixels listed in the same order */
+typedef struct {
+    int count;
+    hw_run *runs;
+    int32_t *run_ends;   /* cumulated, without a leading 0 */
+    int32_t *ends;       /* pixels, cumulated, without a leading 0 */
+} hw_kernels;
+
+static int kernels_of(hw_ctx *ctx, const hw_maps *m, int k, int least, hw_kernels *out)
+{
+    hw_arena a = hw_scratch(ctx);
+    const int kept = hw_maps_component_runs(m, k, least, &a, &ctx->search, &out->runs, &out->run_ends, &out->ends);
+    if (kept < 0)
+        return HW_FAIL;
+    out->count = kept;
+    return 0;
+}
+
+/* calls body with (y, x) set to each pixel of kernel i of k, in order */
+#define FOR_KERNEL_PIXELS(k, i, y, x, body) \
+    for (int32_t r_ = (i) ? (k)->run_ends[(i) - 1] : 0; r_ < (k)->run_ends[i]; r_++) { \
+        const int y = (k)->runs[r_].y; \
+        for (int x = (k)->runs[r_].x0; x <= (k)->runs[r_].x1; x++) { body } \
+    }
+#else
 typedef struct {
     int count;
     hw_px *pixels;
@@ -118,15 +188,29 @@ static int kernels_of(hw_ctx *ctx, const hw_maps *m, int k, int least, hw_kernel
     out->count = kept;
     return 0;
 }
+#endif
 
-/* angle of the principal axis of n pixels and their elongation (ratio of the eigenvalues of their covariance, the
-   smaller one at least 0.05) */
-static int principal_angle(hw_ctx *ctx, const hw_px *pixels, int n, double *angle, double *elongation)
+/* angle of the principal axis of the n pixels of kernel i and their elongation (ratio of the eigenvalues of their
+   covariance, the smaller one at least 0.05) */
+static int principal_angle(hw_ctx *ctx, const hw_kernels *k, int i, int n, double *angle, double *elongation)
 {
     hw_arena a = hw_scratch(ctx);
     double *work = hw_take(&a, 3 * (size_t)n * sizeof(double)), m[3];
-    if (!work || hw_principal_moments(pixels, n, work, m))
+    if (!work)
         return HW_FAIL;
+#ifdef HW_LEAN_SEARCH
+    int j = 0;
+    FOR_KERNEL_PIXELS(k, i, y, x, {
+        work[j] = (double)x;
+        work[n + j] = (double)y;
+        j++;
+    })
+    if (hw_principal_moments_filled(n, work, m))
+        return HW_FAIL;
+#else
+    if (hw_principal_moments(k->pixels + 2 * (size_t)(i ? k->ends[i - 1] : 0), n, work, m))
+        return HW_FAIL;
+#endif
     const double cxx = m[0], cyy = m[1], cxy = m[2];
     *angle = 0.5 * hw_atan2(2 * cxy, cxx - cyy);
     const double trace = cxx + cyy, det = cxx * cyy - cxy * cxy;
@@ -156,7 +240,7 @@ static int text_angle(hw_ctx *ctx, const hw_kernels *k, double *out)
         if (len < 6)
             continue;
         double angle = 0, elongation = 0;
-        if (principal_angle(ctx, k->pixels + 2 * (size_t)b, len, &angle, &elongation))
+        if (principal_angle(ctx, k, i, len, &angle, &elongation))
             return HW_FAIL;
         if (elongation > 6) {
             /* weighted means sum(cos * w) / sum(w), each sum pairwise as numpy computes np.average */
@@ -179,11 +263,19 @@ static int text_angle(hw_ctx *ctx, const hw_kernels *k, double *out)
 /* boxes of the kernels (hw_box_init on the probabilities of value list v and the height map), listed in `out` */
 static int boxes_of(hw_ctx *ctx, const hw_kernels *k, const hw_maps *m, int v, double ux, double uy, hw_ids *out)
 {
+#ifdef HW_LEAN_SEARCH
+    /* the direction of the detection decoded last (hw_det_decode), equal to (ux, uy) */
+    (void)ux;
+    const double *dir = ctx->dirs[ctx->ndirs - 1];
+#endif
     *out = hw_ids_take(ctx, k->count);
     if (out->n < 0)
         return HW_FAIL;
     for (int i = 0; i < k->count; i++) {
         const int b = i ? k->ends[i - 1] : 0, len = k->ends[i] - b;
+#ifdef HW_LEAN_SEARCH
+        (void)b;
+#endif
         hw_arena a = hw_scratch(ctx);
         int64_t *p = hw_take(&a, 2 * (size_t)len * sizeof(int64_t));
         float *prob = hw_take(&a, (size_t)len * sizeof(float)), *height = hw_take(&a, (size_t)len * sizeof(float));
@@ -191,6 +283,16 @@ static int boxes_of(hw_ctx *ctx, const hw_kernels *k, const hw_maps *m, int v, d
         void *work = hw_take(&a, size);
         if (a.failed)
             return HW_FAIL;
+#ifdef HW_LEAN_SEARCH
+        int j = 0;
+        FOR_KERNEL_PIXELS(k, i, y, x, {
+            p[2 * j] = y;
+            p[2 * j + 1] = x;
+            prob[j] = hw_maps_value(m, v, y, x);
+            height[j] = hw_maps_value(m, HW_MV_HEIGHT, y, x);
+            j++;
+        })
+#else
         for (int j = 0; j < len; j++) {
             const int y = (int)k->pixels[2 * (size_t)(b + j)], x = (int)k->pixels[2 * (size_t)(b + j) + 1];
             p[2 * j] = y;
@@ -198,6 +300,7 @@ static int boxes_of(hw_ctx *ctx, const hw_kernels *k, const hw_maps *m, int v, d
             prob[j] = hw_maps_value(m, v, y, x);
             height[j] = hw_maps_value(m, HW_MV_HEIGHT, y, x);
         }
+#endif
         double f[5];
         if (hw_box_init_f(p, len, prob, height, ux, uy, ctx->s->height_scale, work, size, f))
             return HW_FAIL;
@@ -205,8 +308,13 @@ static int boxes_of(hw_ctx *ctx, const hw_kernels *k, const hw_maps *m, int v, d
         if (id < 0)
             return HW_FAIL;
         hw_obox *box = &HW_BOX(ctx, id);
+#ifdef HW_LEAN_SEARCH
+        (void)uy;
+        box->u = dir;
+#else
         box->ux = ux;
         box->uy = uy;
+#endif
         box->h = f[0];
         box->a0 = f[1];
         box->a1 = f[2];
@@ -232,17 +340,44 @@ int hw_det_decode(hw_ctx *ctx, hw_det *d)
     if (text_angle(ctx, &wk, &angle))
         return HW_FAIL;
     const double ux = hw_cos(angle), uy = hw_sin(angle);
+#ifdef HW_LEAN_SEARCH
+    if (ctx->ndirs >= HW_DIRS)
+        return HW_FAIL;
+    ctx->dirs[ctx->ndirs][0] = ux;
+    ctx->dirs[ctx->ndirs][1] = uy;
+    ctx->ndirs++;
+#endif
     if (boxes_of(ctx, &wk, m, HW_MV_WORD, ux, uy, &d->words) || boxes_of(ctx, &nk, m, HW_MV_NUMBER, ux, uy, &d->numbers))
         return HW_FAIL;
     if (kernels_of(ctx, m, HW_MS_CARD_KERNEL, s->min_card_kernel, &ck))
         return HW_FAIL;
     d->cards = ck.count;
+#ifdef HW_LEAN_SEARCH
+    d->card_runs = ck.runs;
+    d->card_ends = ck.run_ends;
+    d->card_centers = hw_take(&ctx->search, (size_t)(2 * ck.count + 1) * sizeof(double));
+    if (!d->card_centers)
+        return HW_FAIL;
+    /* hw_card_centers from the runs: the same exact integer sums */
+    for (int k = 0; k < ck.count; k++) {
+        int64_t sy = 0, sx = 0;
+        for (int32_t r = k ? ck.run_ends[k - 1] : 0; r < ck.run_ends[k]; r++) {
+            const int64_t n = ck.runs[r].x1 - ck.runs[r].x0 + 1;
+            sy += (int64_t)ck.runs[r].y * n;
+            sx += ((int64_t)ck.runs[r].x0 + ck.runs[r].x1) * n / 2;
+        }
+        const double np = (double)(ck.ends[k] - (k ? ck.ends[k - 1] : 0));
+        d->card_centers[2 * k] = (double)sx / np;       /* mean column */
+        d->card_centers[2 * k + 1] = (double)sy / np;   /* mean row */
+    }
+#else
     d->card_pixels = ck.pixels;
     d->card_ends = ck.ends;
     d->card_centers = hw_take(&ctx->search, (size_t)(2 * ck.count + 1) * sizeof(double));
     if (!d->card_centers)
         return HW_FAIL;
     hw_card_centers(ck.pixels, ck.ends, ck.count, d->card_centers);
+#endif
     d->set_aside = hw_ids_take(ctx, 0);
     for (int r = 0; r < HW_LINE_ROLES; r++)
         d->lines[r] = hw_ids_take(ctx, 0);
@@ -260,9 +395,18 @@ int hw_det_decode(hw_ctx *ctx, hw_det *d)
             for (int i = 0; i < wk.count; i++) {
                 const int32_t b = i ? wk.ends[i - 1] : 0, e = wk.ends[i];
                 int64_t on = 0;
+#ifdef HW_LEAN_SEARCH
+                FOR_KERNEL_PIXELS(&wk, i, y, x, { on += hw_maps_bit(m, HW_MS_LINE + r, y, x); })
+#else
                 for (int32_t j = b; j < e; j++)
                     on += hw_maps_bit(m, HW_MS_LINE + r, (int)wk.pixels[2 * (size_t)j], (int)wk.pixels[2 * (size_t)j + 1]);
+#endif
+#ifdef HW_LEAN_SEARCH
+                if ((double)on / (double)(e - b) > s->cover_share)   /* the test of hw_words.c, made here */
+                    HW_BOX(ctx, d->words.id[i]).on_line |= (uint8_t)(1u << r);
+#else
                 HW_BOX(ctx, d->words.id[i]).cover[r] = (double)on / (double)(e - b);
+#endif
             }
         }
     }
@@ -329,6 +473,138 @@ static int input_row(void *ctx, int pass, int y, int n, uint8_t *dst)
 }
 #endif
 
+#ifdef HW_LEAN_SEARCH
+/* board: after the decoding, the objects of the detection that the search reads are moved down to the start of its
+   map store, the rest given back: the store's struct, its link map and its card and written masks, the box lists,
+   the card kernels' runs, ends and centers. The word, number and line kernels, the other masks, the value lists and
+   their row starts are read by the decoding only (the test of words too small, which reads the heights, is made
+   before). Nothing is moved if an object is not where expected. */
+typedef struct {
+    void **at;      /* the field holding the object's address */
+    size_t bytes;
+} det_object;
+
+#ifdef HW_LINK_CODED
+int hw_det_code_link(hw_ctx *ctx, hw_maps *m)
+{
+    const size_t bytes = hw_link_encode(m->link, m->mh, m->mw, NULL);
+    hw_arena a = hw_scratch(ctx);
+    uint8_t *code = bytes ? hw_take(&a, bytes) : NULL;
+    if (!code)
+        return HW_FAIL;
+    hw_link_encode(m->link, m->mh, m->mw, code);
+#ifdef HW_MAP_STATS
+    {   /* bench: runs of equal codes along the rows (LINKRUNS runs codes), the coded size and every code decoded
+           again against the map (LINKCODE bytes codes differing) */
+        long runs = 0, differ = 0;
+        hw_link_cursor cur = {-1, 0, 0, 0, 0};
+        for (int y = 0; y < m->mh; y++)
+            for (int x = 0; x < m->mw; x++) {
+                const hw_link_t v = m->link[(size_t)y * m->mw + x];
+                runs += x == 0 || v != m->link[(size_t)y * m->mw + x - 1];
+                differ += hw_link_code_at(code, m->mh, y, x, &cur) != v;
+            }
+        fprintf(stderr, "LINKRUNS %ld %ld\n", runs, (long)m->mh * m->mw);
+        fprintf(stderr, "LINKCODE %ld %ld\n", (long)bytes, differ);
+    }
+#endif
+    memcpy(m->link, code, bytes);
+    m->link_code = (hw_link_map *)m->link;
+    m->link_code_bytes = bytes;
+    m->link = NULL;
+    return 0;
+}
+#endif
+
+static int det_cut_down(hw_ctx *ctx, hw_det *d, hw_maps *m)
+{
+    d->too_small = hw_det_too_small(ctx, d);
+#ifdef HW_LINK_CODED
+    if (hw_det_code_link(ctx, m))
+        return HW_FAIL;
+#endif
+    uint8_t *base = (uint8_t *)m, *top = ctx->search.next;
+    det_object o[9 + HW_LINE_ROLES];
+    int n = 0;
+#define DET_OBJECT(field, size) (o[n].at = (void **)&(field), o[n++].bytes = (size))
+    const int runs = d->cards ? d->card_ends[d->cards - 1] : 0;
+    DET_OBJECT(d->maps, sizeof(hw_maps));
+#ifdef HW_LINK_CODED
+    DET_OBJECT(m->link_code, m->link_code_bytes);
+#else
+    DET_OBJECT(m->link, (size_t)m->mh * m->mw * sizeof(hw_link_t));
+#endif
+    DET_OBJECT(m->mask, 2 * (size_t)m->mh * m->wpr * sizeof(uint32_t));
+    DET_OBJECT(d->words.id, (size_t)(d->words.n > 0 ? d->words.n : 1) * sizeof(int32_t));
+    DET_OBJECT(d->numbers.id, (size_t)(d->numbers.n > 0 ? d->numbers.n : 1) * sizeof(int32_t));
+    DET_OBJECT(d->set_aside.id, sizeof(int32_t));
+    for (int r = 0; r < HW_LINE_ROLES; r++)
+        DET_OBJECT(d->lines[r].id, (size_t)(d->lines[r].n > 0 ? d->lines[r].n : 1) * sizeof(int32_t));
+    DET_OBJECT(d->card_runs, (size_t)(runs + 1) * sizeof(hw_run));
+    DET_OBJECT(d->card_ends, (size_t)(d->cards + 1) * sizeof(int32_t));
+    DET_OBJECT(d->card_centers, (size_t)(2 * d->cards + 1) * sizeof(double));
+#undef DET_OBJECT
+    /* by address; each inside [base, top) and apart from the others, else nothing is moved */
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && (uint8_t *)*o[j - 1].at > (uint8_t *)*o[j].at; j--) {
+            const det_object t = o[j];
+            o[j] = o[j - 1];
+            o[j - 1] = t;
+        }
+    for (int i = 0; i < n; i++) {
+        const uint8_t *p = *o[i].at;
+        if (p < base || p + o[i].bytes > top || (i + 1 < n && p + o[i].bytes > (uint8_t *)*o[i + 1].at))
+            return 0;
+    }
+    if ((uint8_t *)*o[0].at != base)
+        return 0;
+#if defined(HW_MAP_STATS) && !defined(HW_LINK_CODED)
+    {   /* bench: runs of equal codes along the rows of the link map, and its values (LINKRUNS runs values) */
+        long runs = 0;
+        for (int y = 0; y < m->mh; y++)
+            for (int x = 0; x < m->mw; x++)
+                runs += x == 0 || m->link[(size_t)y * m->mw + x] != m->link[(size_t)y * m->mw + x - 1];
+        fprintf(stderr, "LINKRUNS %ld %ld\n", runs, (long)m->mh * m->mw);
+    }
+#endif
+    hw_maps_keep_masks(m);   /* before the moves: the masks kept go to the start of `mask` */
+    uint8_t *to = base;
+    hw_maps *moved = m;
+    for (int i = 0; i < n; i++) {
+        uint8_t *p = *o[i].at;
+        uint8_t *dest = to + ((uintptr_t)(p - to) & 7);   /* the same place within a word of 8 bytes */
+        if (o[i].at == (void **)&d->maps)
+            moved = (hw_maps *)dest;
+        memmove(dest, p, o[i].bytes);
+#ifdef HW_LINK_CODED
+        void **link = (void **)&m->link_code;
+#else
+        void **link = (void **)&m->link;
+#endif
+        if (o[i].at != link && o[i].at != (void **)&m->mask)
+            *o[i].at = dest;
+        else if (o[i].at == link)
+#ifdef HW_LINK_CODED
+            moved->link_code = (hw_link_map *)dest;
+#else
+            moved->link = (hw_link_t *)dest;
+#endif
+        else
+            moved->mask = (uint32_t *)dest;
+        to = dest + ((o[i].bytes + 7) & ~(size_t)7);
+    }
+#ifdef HW_KEEP_POISON
+    memset(to, 0xA5, (size_t)(top - to));
+#endif
+    hw_rewind(&ctx->search, to);
+#ifdef HW_MEMORY_STATS
+    if (ctx->search.high)
+        hw_stat_take(ctx->search.high, base, (size_t)(to - base), __FILE__, __LINE__);
+#endif
+    return 0;
+}
+#endif
+
 int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
 {
     const hw_engine *e = ctx->e;
@@ -343,9 +619,18 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
 #ifdef HW_STREAM_INPUT
     /* board: the input of the detector made row by row from the photo as the network asks for it (the region read in
        place, no copy, no resampled picture, no canvas) */
+#ifdef HW_ROW_SOURCE
+    /* or from the row source (HW_ROW_SOURCE: the rows of the region asked of it in order) */
+    const uint8_t *part = ctx->rows ? NULL : ctx->photo + (size_t)y0 * ctx->pw + x0;
+#else
     const uint8_t *part = ctx->photo + (size_t)y0 * ctx->pw + x0;
+#endif
 #else
     /* the photo itself, or a copy of its region (in the objects of the photo: it may be larger than the scratch) */
+#ifdef HW_ROW_SOURCE
+    if (ctx->rows)   /* a row source is read by the detector input stream only (HW_STREAM_INPUT) */
+        return HW_FAIL;
+#endif
     const uint8_t *part = ctx->photo;
     if (region) {
         uint8_t *copy = hw_take(&ctx->search, (size_t)pw * ph);
@@ -378,8 +663,19 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
 #ifdef HW_STREAM_INPUT
     input_rows src;
     void *rs_work = hw_take(&a, hw_resample_stream_size(pw, ph, (int)w, (int)h, 0) + 8);
-    if (a.failed || hw_resample_stream_init(&src.rs, part, pw, ph, ctx->pw, (int)w, (int)h, 0, rs_work))
+    /* the double coefficients above it, given back once rounded (the detector's work takes their place) */
+    hw_arena rs_temp = a;
+    void *rs_doubles = hw_take(&rs_temp, hw_resample_stream_temp_size(pw, ph, (int)w, (int)h, 0) + 8);
+    if (a.failed || !rs_doubles
+        || hw_resample_stream_init(&src.rs, part, pw, ph, ctx->pw, (int)w, (int)h, 0, rs_work, rs_doubles))
         return HW_FAIL;
+#ifdef HW_ROW_SOURCE
+    if (ctx->rows) {
+        src.rs.src = ctx->rows;
+        src.rs.x0 = x0;
+        src.rs.y0 = y0;
+    }
+#endif
     uint8_t *line = hw_take(&a, (size_t)w);
     if (!line)
         return HW_FAIL;
@@ -391,6 +687,10 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
         for (int x = 0; x < w; x++)
             count[line[x]]++;
     }
+#ifdef HW_ROW_SOURCE
+    if (ctx->rows && ctx->rows->failed)
+        return HW_FAIL;
+#endif
     const int fill = median_of_counts(count, (size_t)w * h);
     const int ox = (width - (int)w) / 2, oy = (height - (int)h) / 2;
     src.w = (int)w, src.h = (int)h, src.ox = ox, src.oy = oy, src.width = width, src.fill = fill;
@@ -425,7 +725,13 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
        their rows are in the store */
     hw_maps *store = hw_maps_new(&ctx->search, ctx, d->mh, d->mw, HW_MAPS_CAPACITY(d->mh, d->mw));
     const size_t maps_size = (size_t)HW_DETECTOR_OUTPUTS * d->mh * d->mw * sizeof(float);
-#ifdef HW_DETECTOR_ORIENT
+#ifdef HW8_IN_PLACE
+#if !defined(HW_DETECTOR_ORIENT) || !defined(HW_STREAM_INPUT)
+#error "HW8_IN_PLACE needs HW_DETECTOR_ORIENT and HW_STREAM_INPUT"
+#endif
+    /* a device build: the detector gives its maps row by row to the store, no float map is kept */
+    (void)maps_size;
+#elif defined(HW_DETECTOR_ORIENT)
     /* board bench build: the board's detector gives its maps row by row to the store; the float maps of the bench
        detector are in a buffer of their own, not counted in the block */
     static float *bench_maps;
@@ -446,12 +752,27 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
 #endif
 #ifdef HW_STREAM_INPUT
     /* the work of the int8 detector after the resampler's, both live during the run */
-    void *nwork = hw_take(&a, hw8_bench_detector_work(height, width) + 8);
+    const size_t nsize = hw8_bench_detector_work(height, width) + 8;
+    void *nwork = hw_take(&a, nsize);
     (void)b;
+#ifdef HW8_IN_PLACE
+    /* a device build: the detector runs in that work and each row goes to the store as it is computed */
+    map_sink sink = {store, e->channels[HW_CH_HEIGHT], (float)e->height_factor,
+                     e->height_factor > 0 && e->height_factor != 1.0};
+    if (!store || !nwork || d->mw > HW_MAPS_ROW_MAX)
+        return HW_FAIL;
+    if (hw8_bench_detector_run_rows(input_row, &src, height, width, sink_row, &sink, nwork, nsize) <= 0)
+        return HW_FAIL;
+#else
     if (!maps || !nwork)
         return HW_FAIL;
     if (!hw8_bench_detector_maps_rows(input_row, &src, height, width, maps))
         return HW_FAIL;
+#endif
+#ifdef HW_ROW_SOURCE
+    if (ctx->rows && ctx->rows->failed)
+        return HW_FAIL;
+#endif
 #else
     /* the work of the int8 detector taken in the scratch part, as on the board (the bench runs it in its own buffer) */
     void *nwork = hw_take(&b, hw8_bench_detector_work(height, width) + 8);
@@ -466,6 +787,7 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
         return HW_FAIL;
     hw_detector_maps(e->detector, canvas, nwork, maps);
 #endif
+#ifndef HW8_IN_PLACE
 #if defined(HW8_BENCH)
     hw8_bench_height_mul(maps, e->channels[HW_CH_HEIGHT], (size_t)d->mh * d->mw);
 #endif
@@ -480,6 +802,7 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
     for (int y = 0; y < d->mh; y++)
         for (int c = 0; c < HW_DETECTOR_OUTPUTS; c++)
             hw_maps_row(store, y, c, maps + ((size_t)c * d->mh + y) * d->mw);
+#endif
 #ifndef HW_DETECTOR_ORIENT
     hw_give_back(&ctx->search, maps, maps_size);
 #endif
@@ -497,7 +820,13 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
     d->oy = oy;
     d->x0 = x0;
     d->y0 = y0;
+#ifdef HW_LEAN_SEARCH
+    if (hw_det_decode(ctx, d))
+        return HW_FAIL;
+    return det_cut_down(ctx, d, store);
+#else
     return hw_det_decode(ctx, d);
+#endif
 }
 
 /* ---------- region of the document, detections of the photo ---------- */
@@ -541,6 +870,15 @@ static int document_region(hw_ctx *ctx, const hw_det *d, int *region)
     }
     for (int k = 0; k < d->cards; k++) {
         intptr_t cx0 = 0, cx1 = 0, cy0 = 0, cy1 = 0;
+#ifdef HW_LEAN_SEARCH
+        for (int i = k ? d->card_ends[k - 1] : 0; i < d->card_ends[k]; i++) {
+            const hw_run *r = &d->card_runs[i];
+            if (i == (k ? d->card_ends[k - 1] : 0) || r->x0 < cx0) cx0 = r->x0;
+            if (i == (k ? d->card_ends[k - 1] : 0) || r->x1 > cx1) cx1 = r->x1;
+            if (i == (k ? d->card_ends[k - 1] : 0) || r->y < cy0) cy0 = r->y;
+            if (i == (k ? d->card_ends[k - 1] : 0) || r->y > cy1) cy1 = r->y;
+        }
+#else
         for (int i = k ? d->card_ends[k - 1] : 0; i < d->card_ends[k]; i++) {
             const intptr_t y = d->card_pixels[2 * (size_t)i], x = d->card_pixels[2 * (size_t)i + 1];
             if (i == (k ? d->card_ends[k - 1] : 0) || x < cx0) cx0 = x;
@@ -548,6 +886,7 @@ static int document_region(hw_ctx *ctx, const hw_det *d, int *region)
             if (i == (k ? d->card_ends[k - 1] : 0) || y < cy0) cy0 = y;
             if (i == (k ? d->card_ends[k - 1] : 0) || y > cy1) cy1 = y;
         }
+#endif
         add_point(&e, d, (double)cx0, (double)cy0);
         add_point(&e, d, (double)(cx1 + 1), (double)(cy1 + 1));
     }
@@ -595,6 +934,9 @@ int hw_detections(hw_ctx *ctx, hw_det **out)
         if (!d || hw_detect(ctx, NULL, d))
             return HW_FAIL;
         int region[4];
+#ifdef HW_MAP_STATS
+        const int first_boxes = ctx->nboxes;   /* bench: boxes of the first detection */
+#endif
         const int found = document_region(ctx, d, region);
         if (found < 0)
             return HW_FAIL;
@@ -612,6 +954,10 @@ int hw_detections(hw_ctx *ctx, hw_det **out)
             d = closer;
         }
         ctx->det = d;
+        ctx->det_boxes = ctx->nboxes;
+#ifdef HW_MAP_STATS
+        fprintf(stderr, "DETBOXES %d %d\n", found ? first_boxes : ctx->nboxes, ctx->nboxes);
+#endif
     }
     *out = ctx->det;
     return 0;
@@ -623,7 +969,7 @@ int hw_detections(hw_ctx *ctx, hw_det **out)
    heights of its center line across it */
 int hw_covers(const hw_obox *line, double x, double y, double margin, double across)
 {
-    const double a = x * line->ux + y * line->uy, b = -x * line->uy + y * line->ux;
+    const double a = x * HW_UX(line) + y * HW_UY(line), b = -x * HW_UY(line) + y * HW_UX(line);
     const double d = b - line->c;
     return line->a0 - margin * line->h <= a && a <= line->a1 + margin * line->h
            && (d < 0 ? -d : d) <= across * line->h;
@@ -902,15 +1248,22 @@ int hw_band_written(hw_ctx *ctx, const hw_det *d, int box)
 enum { HW_SINGULAR = -2 };
 
 /* the rectified crop of the photo reduced by factor (quad in reduced pixels, reduced pixels cached per factor) into
-   the search arena: 0, HW_SINGULAR for a singular perspective system, -1 */
-int (hw_crop_reduced)(hw_ctx *ctx, int factor, const double *quad, int fill, uint8_t **out, int *rows, int *cols)
+   the arena `a`: 0, HW_SINGULAR for a singular perspective system, -1 */
+static int crop_reduced_in(hw_ctx *ctx, hw_arena *a, int factor, const double *quad, int fill, uint8_t **out,
+                           int *rows, int *cols)
 {
     int w, h;
     hw_crop_size(quad, &w, &h);
-    uint8_t *px = hw_take(&ctx->search, (size_t)w * h + 1);
+    uint8_t *px = hw_take(a, (size_t)w * h + 1);
     if (!px)
         return HW_FAIL;
     int size[2], done;
+#ifdef HW_ROW_SOURCE
+    if (ctx->rows) {
+        done = factor == 1 ? hw_rectified_crop_src(ctx->rows, quad, fill, w * h, px, size)
+                           : hw_rectified_crop_reduced_src(ctx->rows, factor, quad, fill, w * h, px, size);
+    } else
+#endif
     if (factor == 1) {
         done = hw_rectified_crop(ctx->photo, ctx->pw, ctx->ph, quad, fill, w * h, px, size);
     } else {
@@ -948,6 +1301,12 @@ int (hw_crop_reduced)(hw_ctx *ctx, int factor, const double *quad, int fill, uin
     return 0;
 }
 
+/* the same into the search arena */
+int (hw_crop_reduced)(hw_ctx *ctx, int factor, const double *quad, int fill, uint8_t **out, int *rows, int *cols)
+{
+    return crop_reduced_in(ctx, &ctx->search, factor, quad, fill, out, rows, cols);
+}
+
 /* q-th percentile of n bytes, interpolated in float64 as np.percentile does (linear method) */
 static double percentile_bytes(const uint8_t *a, size_t n, double q)
 {
@@ -981,36 +1340,117 @@ static double percentile_bytes(const uint8_t *a, size_t n, double q)
 
 /* ---------- ink statistics of the boxes: levels of their crops ---------- */
 
-static int stats_crop(hw_ctx *ctx, const hw_det *d, int box, hw_stats_crop **out)
-{
 #ifdef HW_LEAN_SEARCH
-    /* board: the crop kept in the box for this search; *out points to a slot of the context (one box at a time) */
-    hw_obox *o = &HW_BOX(ctx, box);
-    hw_stats_crop *slot = &ctx->stats_slot;   /* read by the caller before any other stats_crop */
-    if (o->stats_gen != ctx->search_gen) {
-        const double margins[3] = {0.0, ctx->s->stats_margin, ctx->s->stats_margin};
-        double q[8];
-        hw_box_quad(o, margins, q);
-        for (int j = 0; j < 4; j++) {
-            double x, y;
-            hw_to_photo(d, q[2 * j], q[2 * j + 1], &x, &y);
-            q[2 * j] = x / ctx->s->stats_reduce;
-            q[2 * j + 1] = y / ctx->s->stats_reduce;
-        }
-        int rows, cols;
-        uint8_t *px;
-        const int done = hw_crop_reduced(ctx, ctx->s->stats_reduce, q, 0, &px, &rows, &cols);
+/* board: the crop of the ink statistics of a box cut again into `a` (a copy of the scratch arena) at each use, not
+   kept in the search part: the same bytes as a crop kept */
+static int stats_crop_in(hw_ctx *ctx, hw_arena *a, const hw_det *d, int box, uint8_t **px, size_t *n)
+{
+    const double margins[3] = {0.0, ctx->s->stats_margin, ctx->s->stats_margin};
+    double q[8];
+    hw_box_quad(&HW_BOX(ctx, box), margins, q);
+    for (int j = 0; j < 4; j++) {
+        double x, y;
+        hw_to_photo(d, q[2 * j], q[2 * j + 1], &x, &y);
+        q[2 * j] = x / ctx->s->stats_reduce;
+        q[2 * j + 1] = y / ctx->s->stats_reduce;
+    }
+    int rows, cols;
+    const int done = crop_reduced_in(ctx, a, ctx->s->stats_reduce, q, 0, px, &rows, &cols);
+    if (done)
+        return done;
+    *n = (size_t)rows * cols;
+    return 0;
+}
+
+static int background_in(hw_ctx *ctx, hw_arena a, const hw_det *d, int box, double *out)
+{
+    uint8_t *px;
+    size_t n;
+    const int done = stats_crop_in(ctx, &a, d, box, &px, &n);
+    if (done)
+        return done;
+    *out = n ? percentile_bytes(px, n, ctx->s->off_sheet_percentile) : 0.0;
+    return 0;
+}
+
+int hw_stats_background(hw_ctx *ctx, const hw_det *d, int box, double *out)
+{
+    return background_in(ctx, hw_scratch(ctx), d, box, out);
+}
+
+int hw_off_sheet(hw_ctx *ctx, const hw_det *d, const hw_ids *boxes, uint8_t *flags)
+{
+    hw_arena a = hw_scratch(ctx);
+    double *levels = hw_take(&a, (size_t)(boxes->n + 1) * sizeof(double));
+    double *work = hw_take(&a, (size_t)(2 * boxes->n + 1) * sizeof(double));
+    if (a.failed)
+        return HW_FAIL;
+    for (int i = 0; i < boxes->n; i++) {
+        const int done = background_in(ctx, a, d, boxes->id[i], &levels[i]);
         if (done)
             return done;
-        if (rows > INT16_MAX || cols > INT16_MAX)   /* never with crops of a photo of HALLER_MAX_SIDE */
-            return HW_FAIL;
-        o = &HW_BOX(ctx, box);
-        o->stats_pixels = px, o->stats_rows = rows, o->stats_cols = cols, o->stats_gen = ctx->search_gen;
     }
-    slot->pixels = o->stats_pixels, slot->rows = o->stats_rows, slot->cols = o->stats_cols, slot->known = 1;
-    *out = slot;
-    return 0;
-#endif
+    const double median = hw_median(levels, boxes->n, work);
+    int count = 0;
+    for (int i = 0; i < boxes->n; i++) {
+        flags[i] = levels[i] < ctx->s->off_sheet * median;
+        count += flags[i];
+    }
+    return count;
+}
+
+int hw_crossed_out(hw_ctx *ctx, const hw_det *d, const hw_ids *boxes, uint8_t *flags)
+{
+    memset(flags, 0, (size_t)boxes->n);
+    if (boxes->n < ctx->s->min_group_words)
+        return 0;
+    hw_arena a = hw_scratch(ctx);
+    double *inks = hw_take(&a, (size_t)(boxes->n + 1) * sizeof(double));
+    double *bgs = hw_take(&a, (size_t)(boxes->n + 1) * sizeof(double));
+    double *shares = hw_take(&a, (size_t)(boxes->n + 1) * sizeof(double));
+    double *work = hw_take(&a, (size_t)(2 * boxes->n + 1) * sizeof(double));
+    if (a.failed)
+        return HW_FAIL;
+    /* ink and background of each crop, then the crop cut again for its share of dark pixels */
+    for (int i = 0; i < boxes->n; i++) {
+        hw_arena b = a;
+        uint8_t *px;
+        size_t n;
+        const int done = stats_crop_in(ctx, &b, d, boxes->id[i], &px, &n);
+        if (done)
+            return done;
+        inks[i] = n ? percentile_bytes(px, n, 5) : 0.0;
+        bgs[i] = n ? percentile_bytes(px, n, ctx->s->off_sheet_percentile) : 0.0;
+    }
+    const double ink = hw_median(inks, boxes->n, work);
+    for (int i = 0; i < boxes->n; i++) {
+        hw_arena b = a;
+        uint8_t *px;
+        size_t n;
+        const int done = stats_crop_in(ctx, &b, d, boxes->id[i], &px, &n);
+        if (done)
+            return done;
+        if (!n) {
+            shares[i] = 0.0;
+            continue;
+        }
+        const double level = bgs[i] - 0.5 * (bgs[i] - ink);
+        size_t dark = 0;
+        for (size_t j = 0; j < n; j++)
+            dark += (double)px[j] < level;
+        shares[i] = (double)dark / (double)n;
+    }
+    const double median = hw_median(shares, boxes->n, work);
+    int count = 0;
+    for (int i = 0; i < boxes->n; i++) {
+        flags[i] = median > 0 && shares[i] >= ctx->s->crossed_out * median;
+        count += flags[i];
+    }
+    return count;
+}
+#else
+static int stats_crop(hw_ctx *ctx, const hw_det *d, int box, hw_stats_crop **out)
+{
     if (!ctx->stats) {
         ctx->stats = hw_take(&ctx->search, (size_t)ctx->box_capacity * sizeof(hw_stats_crop));
         if (!ctx->stats)
@@ -1128,6 +1568,8 @@ int hw_crossed_out(hw_ctx *ctx, const hw_det *d, const hw_ids *boxes, uint8_t *f
     }
     return count;
 }
+
+#endif
 
 /* ---------- reach of the ink along a row ---------- */
 
