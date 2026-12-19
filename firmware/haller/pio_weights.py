@@ -23,4 +23,7 @@ else:
     sys.exit("haller/weights.py needs numpy (python3 with numpy, or uv)")
 
 env.Append(CPPDEFINES=[("HW8_WEIGHTS_FILE", '\\"%s\\"' % board)])  # noqa: F821
-env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
+# The standalone self-test is allowed to place hot kernels in SRAM. The signer
+# keeps those kernels in flash so the existing application heap reserve remains intact.
+if str(env.get("PIOENV", "")).startswith("haller_selftest"):  # noqa: F821
+    env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
