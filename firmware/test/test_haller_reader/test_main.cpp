@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <unity.h>
-#include "word_reader.h"
+#include "../../src/app/word_reader.h"
 
 extern const char *const BIP39_ENGLISH[2048];
 const char *seed_word(int index) { return index >= 0 && index < 2048 ? BIP39_ENGLISH[index] : ""; }
