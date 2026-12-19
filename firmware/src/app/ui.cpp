@@ -2286,18 +2286,16 @@ static bool page_find_words() {
         // Rows the page reader only guessed (a gap in a column) count only if
         // words are missing: a complete page gets no extra "?" rows.
         // Unsure pieces (often strays) are read but not counted.
-        int found = 0, guessed = 0, unsure = 0;
+        int found = 0;
         for (int i = 0; i < page.n; i++) {
             found += !page.words[i].guessed && !page.words[i].unsure;
-            guessed += page.words[i].guessed;
-            unsure += page.words[i].unsure;
         }
         if (found > PAGE_CROWDED) {
             // Report the exact production detector result on the retake tip.
             // This distinguishes a genuinely crowded layout from a native/board
             // image-path mismatch without changing the acceptance threshold.
             snprintf(seed_crowded_detail, sizeof(seed_crowded_detail),
-                     "Too many: %d/%d (%s)", found, page.n,
+                     "More light %d/%d %s", found, page.n,
                      page_averaged ? "averaged" : "single frame");
             page_crowded = true;
             return false;
