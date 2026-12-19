@@ -341,6 +341,58 @@ static bool document_region(hw_ctx *ctx, const hw_det *d, int region[4]) {
     return true;
 }
 
+static bool page_from_layout(const hw_layout *layout, int w, int h, Page *page) {
+    if (!layout || layout->count <= 0 || layout->count > PAGE_MAX_WORDS || !layout->quads ||
+        !layout->orders.order || layout->orders.n <= 0 || layout->orders.count != layout->count)
+        return false;
+    const int count = layout->count;
+    const int32_t *order = layout->orders.order[0];
+    double dx_sum = 0, dy_sum = 0;
+    for (int k = 0; k < count; k++) {
+        const int idx = order[k];
+        if (idx < 0 || idx >= count) return false;
+        const double *q = layout->quads + (size_t)idx * 8;  // first Haller crop variant, already in photo pixels
+        const double dx = (q[2] - q[0]) + (q[4] - q[6]);
+        const double dy = (q[3] - q[1]) + (q[5] - q[7]);
+        const double len = sqrt(dx * dx + dy * dy);
+        if (len > 0) dx_sum += dx / len, dy_sum += dy / len;
+    }
+    const double angle = atan2(dy_sum, dx_sum), c = cos(angle), s = sin(angle);
+    page->w = w;
+    page->h = h;
+    page->cos_a = (float)c;
+    page->sin_a = (float)s;
+    page->n = count;
+    for (int k = 0; k < count; k++) {
+        const int idx = order[k];
+        const double *q = layout->quads + (size_t)idx * 8;
+        double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
+        for (int j = 0; j < 4; j++) {
+            const double x = q[2 * j], y = q[2 * j + 1];
+            const double u = x * c + y * s, v = -x * s + y * c;
+            if (u < u0) u0 = u;
+            if (u > u1) u1 = u;
+            if (v < v0) v0 = v;
+            if (v > v1) v1 = v;
+        }
+        if (u1 <= u0 || v1 <= v0) return false;
+        PageWord *p = &page->words[k];
+        memset(p, 0, sizeof(*p));
+        p->u0 = (float)u0;
+        p->u1 = (float)u1;
+        p->v0 = (float)v0;
+        p->v1 = (float)v1;
+        p->u_text = p->u0;
+        p->column = 0;  // Haller's orders are already flattened into reading order.
+        p->guessed = layout->doubtful && layout->doubtful[idx];
+    }
+    return true;
+}
+
+// Haller's top-level layout search uses the same detected boxes already produced
+// by the board's streaming int8 detector. Number/fingerprint OCR is disabled;
+// Goldfish's Haller-2 Lite reader handles each resulting word strip.
+
 bool page_find_with_workspace(const uint8_t *gray, int w, int h, void *search, size_t search_size, Page *page) {
     if (page) memset(page, 0, sizeof(*page));
     if (!gray || !page || w < 8 || h < 8 || !search || search_size < 32 * 1024) return false;
