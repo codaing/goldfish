@@ -39,6 +39,7 @@ void word_reader_free();
 bool word_reader_holds(const void *lend);   // initialised with this loan
 #ifdef HW8_WORD_READER
 bool word_reader_haller_available();   // Haller-2 Lite reader and its work area fit the existing buffers
+bool word_reader_haller_read(const uint8_t *strip, bool (*allowed)(int), WordResult *out); // direct Haller result, for tests
 #endif
 
 // allowed: which word indexes may be picked (nullptr = all). True when the

@@ -544,7 +544,7 @@ static_assert(((sizeof(Decoder) + 3) & ~(size_t)3) + WR_H * WR_W +
                   sizeof(float) * 38 * WR_T <= sizeof(int16_t) * BUF_A,
               "Haller input and logits must fit beside the CTC decoder in the existing lent buffer");
 
-static bool haller_word_read(const uint8_t *strip, bool (*allowed)(int), WordResult *out) {
+bool word_reader_haller_read(const uint8_t *strip, bool (*allowed)(int), WordResult *out) {
     out->word = -1;
     out->margin = 0;
     if (!buf_a || !buf_b || !haller_open_reader()) return false;
@@ -637,7 +637,7 @@ bool word_reader_read(const uint8_t *strip, bool (*allowed)(int), WordResult *ou
 #ifdef HW8_WORD_READER
     // Haller is the primary board reader. If it cannot produce a confident
     // BIP39 word (or its workspace does not fit), fall back to Goldfish's model.
-    if (haller_word_read(strip, allowed, out)) return true;
+    if (word_reader_haller_read(strip, allowed, out)) return true;
     out->word = -1;
     out->margin = 0;
 #endif
