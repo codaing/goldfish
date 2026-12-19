@@ -635,14 +635,37 @@ bool word_reader_read(const uint8_t *strip, bool (*allowed)(int), WordResult *ou
     out->margin = 0;
     if (!buf_a) return false;
 #ifdef HW8_WORD_READER
-    // When Haller fits, trust its confidence decision. Do not let a second
-    // model turn an uncertain Haller crop into a confidently wrong seed word.
-    if (word_reader_haller_available()) return word_reader_haller_read(strip, allowed, out);
+    // Prefer a confident Haller result. On disagreement, do not let the
+    // fallback model override it; when both agree, their consensus is safe.
+    WordResult haller = {-1, 0};
+    const bool haller_used = word_reader_haller_available();
+    if (haller_used && word_reader_haller_read(strip, allowed, &haller)) {
+        *out = haller;
+        return true;
+    }
 #endif
     float *logp = (float *)buf_b;   // free once the network is done with it (see word_reader_logp)
     static_assert(sizeof(float) * WR_T * WR_C <= sizeof(int16_t) * BUF_B, "logp doesn't fit in buf_b");
     word_reader_logp(strip, logp, nullptr);
     word_reader_decode(logp, allowed, out);
     secure_zero(logp, sizeof(float) * WR_T * WR_C);
-    return out->word >= 0 && out->margin >= WR_MIN_MARGIN;
+    const bool goldfish_ok = out->word >= 0 && out->margin >= WR_MIN_MARGIN;
+#ifdef HW8_WORD_READER
+    if (haller_used) {
+        if (!goldfish_ok) return false;
+        if (haller.word >= 0) {
+            if (haller.word != out->word) {
+                out->word = -1;
+                out->margin = 0;
+                return false;
+            }
+            // Both readers agree. Keep the more conservative confidence.
+            if (haller.margin < out->margin) out->margin = haller.margin;
+            return true;
+        }
+        // Haller produced no candidate: require extra margin from the fallback.
+        return out->margin >= WR_MIN_MARGIN + 2.0f;
+    }
+#endif
+    return goldfish_ok;
 }
