@@ -412,9 +412,10 @@ static bool page_from_boxes(hw_ctx *ctx, const hw_det *d, int w, int h, Page *pa
         for (int c = 0; c < columns.n; c++)
             for (int j = 0; j < columns.col[c].n; j++) {
                 const int copy_id = columns.col[c].id[j];
-                const int original = copy_id - copy_base;
-                if (original < 0 || original >= d->words.n || count >= HW_BOX_CAPACITY) return false;
-                flat[count] = d->words.id[original];
+                if (copy_id < copy_base || copy_id >= ctx->nboxes || count >= HW_BOX_CAPACITY) return false;
+                // Use Haller's fitted copy, not the raw detector box: column
+                // grouping refines its geometry for the actual word crop.
+                flat[count] = copy_id;
                 column_of[count++] = (uint8_t)c;
             }
         if (count != grouped) return false;
