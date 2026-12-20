@@ -75,13 +75,17 @@ and its memory floors; their physical-device speedup still needs measuring. Wher
 
 - **The picture**: the engine never holds the whole 480 x 360 picture (172,800 bytes). It asks for rows
   as it needs them, 16 at a time, and keeps the last ones in a band of 32 rows (15,360 bytes), or up to 96 rows
-  when the fallback can borrow extra idle C heap. On this branch the
-  existing grayscale camera driver supplies the 480 x 360 view in 32-row bands. Those bands are encoded directly
-  by `src/haller/jpeg_gray.c` into a grayscale JPEG of quality 90, with a restart marker after each row of 8 x 8
-  blocks; quality 80 is retried if the JPEG does not fit in the idle UR decoder buffer (41,884 bytes). The JPEG
-  rows are decoded on demand by `src/haller/jpeg_rows.c` and TJpgDec. The encoder band is returned to LVGL before
-  the Haller read begins. The camera captures successive bands from successive frames while the user holds the
-  page still, so motion/exposure consistency must be checked on the physical device.
+  when the fallback can borrow extra idle C heap. The normal firmware still uses the grayscale camera path: it
+  captures the 480 x 360 view in 32-row Y8 bands and encodes them directly with `src/haller/jpeg_gray.c` into a
+  grayscale JPEG of quality 90, with a restart marker after each row of 8 x 8 blocks; quality 80 is retried if the
+  JPEG does not fit in the idle UR decoder buffer (41,884 bytes). The diagnostic 3.5-inch profile build also tries
+  an experimental OV5640 hardware-JPEG path first: the sensor emits YUV422 JPEG (QS 10, compression mode 2), PIO/DMA
+  captures through the EOI marker into the spare tail of the camera frame, and `jpeg_regray.c` decodes its luma
+  and re-encodes the row-indexed grayscale JPEG. The original 240 x 180 still stays intact for the legacy-reader
+  fallback. If capture or re-gray fails, the profile build falls back to the same Y8-band path. The profile screen
+  reports capture and re-encode time separately. The sensor's QS 10 is not equivalent to the software encoder's
+  quality 90, so neither a speedup nor equal recognition accuracy is claimed until the path is tested on hardware.
+  In both paths, the final JPEG rows are decoded on demand by `src/haller/jpeg_rows.c` and TJpgDec.
 
 - **Reading a page in the simulator**: with `sim_haller`, Scan seed takes the picture as usual (the simulator encodes
   it as a color JPEG, as the board's camera will, of quality `SIM_CAMERA_QUALITY` (95), and the app re-encodes it;
@@ -95,9 +99,10 @@ and its memory floors; their physical-device speedup still needs measuring. Wher
   fingerprint after the last word, the raw picture is "Verified" and the quality-90 JPEG of the simulator reads one
   digit of the fingerprint wrong ("Not verified").
 - **Not done yet**:
-  - physical validation of the 3.5-inch and 2-inch board paths: the 480 x 360 grayscale page is assembled from
-    successive camera-band captures, so movement, lighting and exposure consistency need real-device testing;
-  - measured read time and peak LVGL/heap usage on the RP2350B 3.5-inch target;
+  - physical validation of the experimental OV5640 JPEG path on the 3.5-inch board: check the JPEG markers,
+    decoded dimensions, image quality, recognition accuracy, capture time and re-gray time; the Y8-band fallback
+    remains available, and the 2-inch board still uses it;
+  - measured end-to-end read time and peak LVGL/heap usage on the RP2350B 3.5-inch target with both capture paths;
   - the fingerprint on Goldfish's own word card is written one digit per box; Haller does not read that layout, so
     a reading of that card is never "Verified".
 
@@ -111,7 +116,8 @@ All paths are relative to `firmware/`.
 | `lib/haller/native/` | the Haller engine, copied unchanged from [seedsigner-haller](https://github.com/haller-project/seedsigner-haller), branch `haller-2-lite` (`lib/haller/SOURCE`) |
 | `lib/haller/library.json` | PlatformIO library: the whole engine; the env that uses it sets the engine's options (`[haller]` in `platformio.ini`) |
 | `src/haller/` | the reading in Goldfish: the blocks lent to the engine, the fingerprint check, the weights in flash |
-| board envs `rp2350_touch_lcd_2`, `rp2350_touch_lcd_3_5` | Goldfish with Haller reading the page (`-DHALLER_READER`) |
+| board envs `rp2350_touch_lcd_2`, `rp2350_touch_lcd_3_5` | Goldfish with Haller reading the page (`-DHALLER_READER`); Y8-band camera path |
+| env `rp2350_touch_lcd_3_5_profile` | Diagnostic timings plus the experimental OV5640 JPEG path (`-DHALLER_CAMERA_JPEG`); not the production default |
 | `e2e/test_haller_reading.py` | end-to-end tests of the reading in the simulator |
 | `src/haller/jpeg_rows.c`, `src/haller/tjpgd/` | rows of a JPEG picture decoded on demand: the reading's picture (TJpgDec R0.03 by ChaN, as shipped with LVGL, with its grayscale output restored) |
 | `src/haller/jpeg_gray.c` | encodes the existing grayscale camera bands as the row-addressable JPEG used by Haller |
