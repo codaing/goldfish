@@ -29,10 +29,10 @@ env.Append(CPPDEFINES=[("HALLER_MODEL_FILE", '\\"%s\\"' % (out / "haller-2.bin")
 pioenv = env.subst("$PIOENV")  # noqa: F821
 if pioenv == "rp2350_touch_lcd_2":
     # The 2-inch target has enough static RAM for all benchmark hot kernels.
-    env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\\\".time_critical.hw8\\\")))'"])  # noqa: F821
+    env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
 elif pioenv == "rp2350_touch_lcd_3_5_profile":
     # The 3.5-inch target has less spare static RAM. Place only the detector's
     # multiply-accumulate path and its callers in SRAM for a measured trial.
-    env.Append(CCFLAGS=["'-DHW8_HOT_INNER=__attribute__((section(\\\".time_critical.hw8\\\")))'"])  # noqa: F821
+    env.Append(CCFLAGS=["'-DHW8_HOT_INNER=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
 elif pioenv == "haller_selftest":
     env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
