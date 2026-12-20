@@ -2396,6 +2396,10 @@ static int16_t hl_words[HALLER_MAX_WORDS];   // the words read, for "Verified" w
 static uint32_t hl_doubtful;   // bit k: Haller was not sure of word k (shown amber until changed)
 static uint32_t hl_read_ms;
 static unsigned hl_band_rows;
+// Aggregate timings only: no words, fingerprints or image data are logged on the board.
+static uint32_t hl_phase_ms[3], hl_phase_tick, hl_jpeg_ms;
+static unsigned hl_phase;
+static int hl_progress_percent, hl_progress_word;
 static lv_obj_t *hl_bar, *hl_stage, *hl_detail;
 // The picture the reading takes: the camera's JPEG re-encoded as a gray JPEG
 // with a restart marker per row of blocks (src/haller/jpeg_regray.c), in the
@@ -2422,7 +2426,8 @@ static void haller_flow_wipe() {
     hl_fp = HALLER_LINE_ABSENT;
     hl_count = 0;
     hl_doubtful = 0;
-    hl_read_ms = hl_band_rows = 0;
+    hl_read_ms = hl_band_rows = hl_jpeg_ms = 0;
+    memset(hl_phase_ms, 0, sizeof(hl_phase_ms));
     secure_zero(hl_fp_text, sizeof(hl_fp_text));
     secure_zero(hl_words, sizeof(hl_words));
     hl_bar = hl_stage = hl_detail = nullptr;
@@ -2461,20 +2466,43 @@ static const char *haller_stage_text(haller_stage s) {
 
 // Called by the engine during the reading (at most every 0.1 s, and at each
 // stage): the bar and the stage, drawn at once (the reading holds the timer).
+static void haller_profile_tick(unsigned phase) {
+    const uint32_t now = lv_tick_get();
+    hl_phase_ms[hl_phase] += now - hl_phase_tick;
+    hl_phase_tick = now;
+    hl_phase = phase;
+}
+static int haller_timed_rows(void *user, int y0, int y1, uint8_t *out) {
+    const uint32_t started = lv_tick_get();
+    const int rc = jpeg_rows_read(user, y0, y1, out);
+    hl_jpeg_ms += lv_tick_get() - started;
+    return rc;
+}
 static void haller_progress_cb(const haller_progress *p, void *) {
-    hl_last_stage = haller_stage_text(p->stage);
+    const unsigned phase = p->stage == HALLER_STAGE_FINGERPRINT || p->stage == HALLER_STAGE_CODE ? 2
+                         : p->stage == HALLER_STAGE_WORDS || p->stage == HALLER_STAGE_REREAD ? 1 : 0;
+    haller_profile_tick(phase);
+    const char *stage = haller_stage_text(p->stage);
+    const bool stage_changed = hl_last_stage != stage;
+    hl_last_stage = stage;
+    const int percent = int(p->fraction * 100);
+    const int word = p->stage == HALLER_STAGE_WORDS ? p->word : -1;
     if (!hl_bar) {
-        // The board writes a small bar directly to the LCD. This never
-        // allocates from LVGL while its pool is borrowed by the recognizer.
-        platform_haller_wait_progress((unsigned)(p->fraction * 100));
-        return;
+        // Avoid redundant SPI transfers (especially repeated 0% track clears).
+        if (percent != hl_progress_percent) platform_haller_wait_progress((unsigned)percent);
+    } else {
+        // Refresh only when something on the LCD actually changed.
+        if (percent != hl_progress_percent) lv_bar_set_value(hl_bar, percent, LV_ANIM_OFF);
+        if (stage_changed) lv_label_set_text(hl_stage, stage);
+        if (word != hl_progress_word) {
+            if (word >= 0) lv_label_set_text_fmt(hl_detail, "Word %d", word + 1);
+            else lv_label_set_text(hl_detail, "");
+        }
+        if (percent != hl_progress_percent || stage_changed || word != hl_progress_word) lv_refr_now(nullptr);
+        platform_haller_progress(p);
     }
-    lv_bar_set_value(hl_bar, int(p->fraction * 100), LV_ANIM_OFF);
-    lv_label_set_text(hl_stage, haller_stage_text(p->stage));
-    if (p->stage == HALLER_STAGE_WORDS && p->word >= 0) lv_label_set_text_fmt(hl_detail, "Word %d", p->word + 1);
-    else lv_label_set_text(hl_detail, "");
-    lv_refr_now(nullptr);
-    platform_haller_progress(p);
+    hl_progress_percent = percent;
+    hl_progress_word = word;
 }
 
 static void build_haller_scene(lv_obj_t *scr) {
@@ -2586,7 +2614,9 @@ static void haller_page_tick() {
     word_reader_free();
     hl_last_stage = nullptr;
     const uint32_t read_started = lv_tick_get();
-    hl_read_ms = hl_band_rows = 0;
+    hl_read_ms = hl_band_rows = hl_jpeg_ms = 0;
+    memset(hl_phase_ms, 0, sizeof(hl_phase_ms));
+    hl_progress_percent = hl_progress_word = -1;
     // Reserve the largest block first. If the general heap cannot give us
     // one contiguous 75 KiB block, switch pools: the three much smaller
     // JPEG/result allocations go to the general heap, and the scratch block
@@ -2605,7 +2635,7 @@ static void haller_page_tick() {
     HallerPicture pic = {};
     jpeg_rows *jr = hl_jpeg_n ? (jpeg_rows *)alloc_aux(sizeof(jpeg_rows)) : nullptr;
     if (jr && jpeg_rows_open(jr, hl_jpeg, hl_jpeg_n) == 0) {
-        pic.rows = jpeg_rows_read;
+        pic.rows = haller_timed_rows;
         pic.rows_user = jr;
         pic.w = jr->width, pic.h = jr->height;
     } // haller_page_start only enters this step after the band JPEG was created.
@@ -2658,6 +2688,7 @@ static void haller_page_tick() {
         lv_obj_center(wait);
         lv_refr_now(nullptr);
         platform_haller_wait_progress(0);
+        hl_progress_percent = 0;
         scratch_raw = lv_malloc(scratch_n);
     }
     HallerUse use = {};
@@ -2668,11 +2699,14 @@ static void haller_page_tick() {
     lv_mem_monitor_t pool;   // the LVGL pool left during the reading, for the reports
     lv_mem_monitor(&pool);
 #endif
+    hl_phase = 0;
+    hl_phase_tick = lv_tick_get();
     int err = !jr ? HALLER_ERR_MEMORY
               : !pic.rows ? HALLER_ERR_ARGUMENT
               : !small || !r || !pic.band.p || !scratch_raw ? HALLER_ERR_MEMORY
               : haller_page_read(pic, small, {memo, memo_n}, {page_still, search_room},
                                  {(uint8_t *)scratch_raw, scratch_n}, haller_progress_cb, nullptr, r, &use);
+    haller_profile_tick(hl_phase);
     // Return the scratch block before constructing any review/error UI.
     const bool scratch_available = scratch_raw != nullptr;
     if (scratch_raw) {
@@ -2695,7 +2729,8 @@ static void haller_page_tick() {
                 pic.rows ? "jpeg" : "whole", pic.w, pic.h, pic.rows ? hl_jpeg_n : (size_t)0, hl_jpeg_q, pic.band.n,
                 jr ? jr->decoded_rows : 0L, ui_scratch ? "UI" : "heap",
                 (size_t)pool.free_size, (size_t)pool.free_biggest_size);
-
+        fprintf(stderr, "haller: profile milliseconds find/layout %u words %u verify %u JPEG %u (overlap)\n",
+                (unsigned)hl_phase_ms[0], (unsigned)hl_phase_ms[1], (unsigned)hl_phase_ms[2], (unsigned)hl_jpeg_ms);
     }
 #endif
     store_used = 0;
@@ -3373,7 +3408,18 @@ static void build_page_review() {
             lv_obj_t *perf = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
             lv_obj_set_width(perf, CW);
             lv_obj_align(perf, LV_ALIGN_TOP_MID, 0, BAR + 54);
-            list_y += 18;
+            snprintf(line, sizeof(line), "Find/words/check %u/%u/%u s",
+                     (unsigned)((hl_phase_ms[0] + 500) / 1000),
+                     (unsigned)((hl_phase_ms[1] + 500) / 1000),
+                     (unsigned)((hl_phase_ms[2] + 500) / 1000));
+            lv_obj_t *phases = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
+            lv_obj_set_width(phases, CW);
+            lv_obj_align(phases, LV_ALIGN_TOP_MID, 0, BAR + 72);
+            snprintf(line, sizeof(line), "JPEG %u s (included)", (unsigned)((hl_jpeg_ms + 500) / 1000));
+            lv_obj_t *jpeg_timing = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
+            lv_obj_set_width(jpeg_timing, CW);
+            lv_obj_align(jpeg_timing, LV_ALIGN_TOP_MID, 0, BAR + 90);
+            list_y += 54;
         }
     }
 #endif
