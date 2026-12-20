@@ -1,7 +1,6 @@
 // OV5640 camera: SCCB setup on I2C1, 8-bit DVP capture with PIO + DMA.
-// Ported from Waveshare's C/02-CAM demo (cam.c, ov5640.c, picampinos.pio): same
-// clock, PLL and window, but the sensor outputs Y8 instead of RGB565, so a
-// frame is already the grayscale image quirc wants.
+// The normal path asks the sensor for Y8; the diagnostic Haller build can
+// switch the same DVP sampler to the sensor's JPEG encoder for a whole page.
 #include <Arduino.h>
 #include <Wire.h>
 #include <string.h>
@@ -243,6 +242,7 @@ static void restore_y8_mode() {
     wr(0x3821, turned ? 0x00 : 0x06);
     wr(0x4300, 0x10);  // Y8
     wr(0x501f, 0x00);
+    wr(0x4400, 0x81);
     wr(0x3002, 0x1c);
     wr(0x3006, 0xc3);
     wr(0x471c, 0xd0);
@@ -665,6 +665,7 @@ bool platform_camera_band(int y0, int rows, uint8_t *buf) {
             return false;
         }
     }
+    cam_err[0] = 0;
     return true;
 }
 
