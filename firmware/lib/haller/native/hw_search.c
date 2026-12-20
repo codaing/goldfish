@@ -38,6 +38,22 @@ static void sink_row(void *ctx, int row, int channel, const float *values)
 #ifdef HW_MAP_STATS
 #include <stdio.h>
 #endif
+/* The first pass only locates the document. Keep its input smaller than the
+   full-resolution detector; the second pass always uses HW_DETECTOR_WIDTH /
+   HW_DETECTOR_HEIGHT. Defaults preserve the original behavior in other builds. */
+#ifndef HW_DETECTOR_COARSE_WIDTH
+#define HW_DETECTOR_COARSE_WIDTH HW_DETECTOR_WIDTH
+#endif
+#ifndef HW_DETECTOR_COARSE_HEIGHT
+#define HW_DETECTOR_COARSE_HEIGHT HW_DETECTOR_HEIGHT
+#endif
+#if HW_DETECTOR_COARSE_WIDTH < 32 || HW_DETECTOR_COARSE_HEIGHT < 32 \
+    || HW_DETECTOR_COARSE_WIDTH > HW_DETECTOR_WIDTH || HW_DETECTOR_COARSE_HEIGHT > HW_DETECTOR_HEIGHT
+#error "Invalid coarse detector dimensions"
+#endif
+#if defined(HW8_IN_PLACE) && (HW_DETECTOR_COARSE_WIDTH % 32 || HW_DETECTOR_COARSE_HEIGHT % 32)
+#error "The in-place int8 detector needs coarse dimensions that are multiples of 32"
+#endif
 
 /* ---------- boxes ---------- */
 
@@ -605,7 +621,7 @@ static int det_cut_down(hw_ctx *ctx, hw_det *d, hw_maps *m)
 }
 #endif
 
-int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
+int hw_detect(hw_ctx *ctx, const int *region, int detector_width, int detector_height, hw_det *d)
 {
     const hw_engine *e = ctx->e;
     int x0 = 0, y0 = 0, x1 = ctx->pw, y1 = ctx->ph;
@@ -645,14 +661,14 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
 #ifdef HW_DETECTOR_ORIENT
     /* board build (int8 detector of the bench build, any input size): the input turned to the orientation that
        fits the part detected at the larger scale, same size */
-    const double s0 = HW_DETECTOR_WIDTH * ph < HW_DETECTOR_HEIGHT * pw ? (double)HW_DETECTOR_WIDTH / pw
-                                                                        : (double)HW_DETECTOR_HEIGHT / ph;
-    const double s1 = HW_DETECTOR_HEIGHT * ph < HW_DETECTOR_WIDTH * pw ? (double)HW_DETECTOR_HEIGHT / pw
-                                                                        : (double)HW_DETECTOR_WIDTH / ph;
+    const double s0 = detector_width * ph < detector_height * pw ? (double)detector_width / pw
+                                                                      : (double)detector_height / ph;
+    const double s1 = detector_height * ph < detector_width * pw ? (double)detector_height / pw
+                                                                  : (double)detector_width / ph;
     const int turn = s1 > s0;
-    const int width = turn ? HW_DETECTOR_HEIGHT : HW_DETECTOR_WIDTH, height = turn ? HW_DETECTOR_WIDTH : HW_DETECTOR_HEIGHT;
+    const int width = turn ? detector_height : detector_width, height = turn ? detector_width : detector_height;
 #else
-    const int width = HW_DETECTOR_WIDTH, height = HW_DETECTOR_HEIGHT;
+    const int width = detector_width, height = detector_height;
 #endif
     const double sw = (double)width / pw, sh = (double)height / ph, s = sw < sh ? sw : sh;
     long long w = hw_round_half_even(pw * s), h = hw_round_half_even(ph * s);
@@ -926,37 +942,47 @@ static int document_region(hw_ctx *ctx, const hw_det *d, int *region)
 
 /* the detection of the photo of the context: on the whole photo, then on the region of the document if there is
    one; made once, then kept in ctx->det */
+/* The first pass locates the document; when coarse dimensions are configured it is only a locator.
+   A final detection always uses the full detector dimensions, either on the ROI or on the whole photo. */
 int hw_detections(hw_ctx *ctx, hw_det **out)
 {
     if (!ctx->det) {
         const hw_arena before = ctx->search;
+        const int coarse = HW_DETECTOR_COARSE_WIDTH != HW_DETECTOR_WIDTH
+                           || HW_DETECTOR_COARSE_HEIGHT != HW_DETECTOR_HEIGHT;
+        const int first_width = coarse ? HW_DETECTOR_COARSE_WIDTH : HW_DETECTOR_WIDTH;
+        const int first_height = coarse ? HW_DETECTOR_COARSE_HEIGHT : HW_DETECTOR_HEIGHT;
         hw_det *d = hw_take(&ctx->search, sizeof(hw_det));
-        if (!d || hw_detect(ctx, NULL, d))
+        if (!d || hw_detect(ctx, NULL, first_width, first_height, d))
             return HW_FAIL;
         int region[4];
 #ifdef HW_MAP_STATS
-        const int first_boxes = ctx->nboxes;   /* bench: boxes of the first detection */
+        const int first_boxes = ctx->nboxes;   /* boxes of the first (coarse, when enabled) detection */
 #endif
         const int found = document_region(ctx, d, region);
         if (found < 0)
             return HW_FAIL;
-        if (found) {
-            /* the first detection gives the region only: its objects are given back. Its boxes stay in
-               the table of the context, the indices of the boxes of the second one unchanged */
+        /* A coarse detection is only a locator, never the final result. If it
+           cannot establish a document ROI, repeat the original full-frame pass
+           at full resolution instead of trusting incomplete coarse boxes. */
+        if (found || coarse) {
+            /* The first detection gives the region only: its objects are given
+               back. Its box slots stay in the table, keeping the next indices
+               unchanged (HW_LEAN_SEARCH). */
 #ifdef HW_LEAN_SEARCH
-            hw_rewind(&ctx->search, before.next);   /* the slots of the box table taken since are kept */
+            hw_rewind(&ctx->search, before.next);
 #else
             ctx->search = before;
 #endif
             hw_det *closer = hw_take(&ctx->search, sizeof(hw_det));
-            if (!closer || hw_detect(ctx, region, closer))
+            if (!closer || hw_detect(ctx, found ? region : NULL, HW_DETECTOR_WIDTH, HW_DETECTOR_HEIGHT, closer))
                 return HW_FAIL;
             d = closer;
         }
         ctx->det = d;
         ctx->det_boxes = ctx->nboxes;
 #ifdef HW_MAP_STATS
-        fprintf(stderr, "DETBOXES %d %d\n", found ? first_boxes : ctx->nboxes, ctx->nboxes);
+        fprintf(stderr, "DETBOXES %d %d\n", first_boxes, ctx->nboxes);
 #endif
     }
     *out = ctx->det;

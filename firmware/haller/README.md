@@ -46,6 +46,7 @@ and its memory floors; their physical-device speedup still needs measuring. Wher
   512-byte kernel limit and 256-byte spare-heap margin. The JPEG lookup remains just two decoder configuration
   constants, not a separate decoder.
 - **Rejected detector-cache experiment**: a same-image intermediate activation cache and an identical-input convolution shortcut were tested on the 3.5-inch board. They measured 23 s total (find/words/check 13/9/0 s, JPEG 1 s, 70 KiB memo), versus the preceding 22 s baseline (13/8/0 s, JPEG 1 s, 68 KiB memo). With no measurable detector-stage gain and extra implementation and memory complexity, both experiments were removed. The direct SRAM annotation for `wide_2xg` remains; fixed network hashes and the SRAM placement check are retained.
+- **Coarse-to-fine detector experiment** (this branch): the whole photo is first searched at 192 × 160 (47.6 % of the full 288 × 224 input area), then a detected document ROI is searched at the unchanged full resolution. If the coarse pass cannot establish an ROI, the original full-resolution whole-photo pass is used. The network weights and final-resolution detector are unchanged; accuracy and physical-device timing still need validation.
 - **Memory** (measured with the engine's memory counters on my test sets, and in the simulator): Haller needs no
   memory of its own. During a reading it borrows three blocks that Goldfish does not use at that time, and wipes them
   before it gives them back:
@@ -115,7 +116,7 @@ All paths are relative to `firmware/`.
 
 | Path | What it is |
 |---|---|
-| `lib/haller/native/` | the Haller engine, copied unchanged from [seedsigner-haller](https://github.com/haller-project/seedsigner-haller), branch `haller-2-lite` (`lib/haller/SOURCE`) |
+| `lib/haller/native/` | the Haller engine from [seedsigner-haller](https://github.com/haller-project/seedsigner-haller), branch `haller-2-lite`, plus the recorded Goldfish detector patch (`lib/haller/SOURCE`) |
 | `lib/haller/library.json` | PlatformIO library: the whole engine; the env that uses it sets the engine's options (`[haller]` in `platformio.ini`) |
 | `src/haller/` | the reading in Goldfish: the blocks lent to the engine, the fingerprint check, the weights in flash |
 | board envs `rp2350_touch_lcd_2`, `rp2350_touch_lcd_3_5` | Goldfish with Haller reading the page (`-DHALLER_READER`) |
