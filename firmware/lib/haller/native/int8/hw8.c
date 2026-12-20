@@ -54,10 +54,6 @@ static size_t length_of(const uint8_t *blob, size_t size, const char *name)
 #ifndef HW8_HOT
 #define HW8_HOT
 #endif
-#ifndef HW8_HOT_INNER
-#define HW8_HOT_INNER
-#endif
-#define HW8_HOT_KERNEL HW8_HOT HW8_HOT_INNER
 
 #ifdef HALLER_LAYER_PROFILE
 static hw8_profile_fn profile_fn;
@@ -333,7 +329,7 @@ typedef struct {
 
 /* sums of one group of outputs for two pixels over n segments; w: the group's widened weights. Result: s[k] pixel A,
  * s[HW8_GROUP + k] pixel B. */
-HW8_HOT_KERNEL static void wide_2xg(const seg *sg, int n, const uint32_t *w, int32_t *s)
+HW8_HOT static void wide_2xg(const seg *sg, int n, const uint32_t *w, int32_t *s)
 {
     int32_t a0 = 0, b0 = 0, a1 = 0, b1 = 0;
 #if HW8_GROUP == 4
@@ -396,7 +392,7 @@ HW8_HOT_KERNEL static void wide_2xg(const seg *sg, int n, const uint32_t *w, int
 
 /* segments of a 3x3 kernel for the conv pixels c0, c1 of a row, input rows rowa[0..2] (ca channels, win columns) and
  * rowb[0..2] (cb channels at half resolution; cb = 0: none); NULL rows and columns outside read zeros. Returns n. */
-HW8_HOT_KERNEL static int segments3x3(const uint8_t *const *rowa, const uint8_t *const *rowb, int ca, int cb, int win, int dil,
+HW8_HOT static int segments3x3(const uint8_t *const *rowa, const uint8_t *const *rowb, int ca, int cb, int win, int dil,
                        int c0, int c1, seg *sg)
 {
     const uint8_t *z = (const uint8_t *)ZEROS;
