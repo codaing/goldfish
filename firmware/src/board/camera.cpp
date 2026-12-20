@@ -579,7 +579,7 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
     uint32_t t0 = millis();
     while (millis() - t0 < 1000) {
         n = sizeof(frame) - dma_channel_get_trans_count(dma_ch);
-        if (n > scanned + 1) {
+        if (n > scanned) {
             size_t i = scanned ? scanned - 1 : 0;
             for (; i + 1 < n; i++) {
                 if (frame[i] == 0xff && frame[i + 1] == 0xd9) { eoi = i; break; }
