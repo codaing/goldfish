@@ -167,7 +167,6 @@ typedef struct {
     int w, h;
     const uint8_t *pixels;        /* copy of the crop */
     int ink_width;                /* 0: no ink found (no outputs) */
-    uint8_t *ink;                 /* HW_INPUT_HEIGHT x ink_width */
     int frames;
     float *log_probs;             /* classes x frames, the outputs of the reader */
     float *scores;                /* scores of the dictionary words on log_probs, NULL until asked */
