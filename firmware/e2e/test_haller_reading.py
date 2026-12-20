@@ -278,6 +278,51 @@ def test_haller_memo_and_rereads_on_grainy_card(tmp_path, monkeypatch, capfd):
                   f"reader {report['reader_runs']} runs/{report['reader_columns']} columns; "
                   f"rereads {report['stages'][7]}; stages {report['stages']}")
 
+def test_haller_reread_budget_sweep_on_grainy_card(tmp_path, monkeypatch, capfd):
+    """Check whether the grainy card needs the full production reread budget."""
+    monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
+    reports = {}
+    for budget in (0, 4, 8):
+        env = {
+            "SIM_HALLER_UI_SCRATCH": "1",
+            "SIM_HALLER_MAX_REREADS": str(budget),
+        }
+        d = Device(tmp_path, env=env)
+        try:
+            d.tap("Scan")
+            d.show_page(SAMPLES / "board_grainy_card.png")
+            d.wait_for(lambda: d.screen == "PAGE_REVIEW", ms=60000,
+                       what=f"Haller to read grainy card with reread budget {budget}")
+            page_text = d.text().lower()
+            assert page_text, "Haller reached review without rendering recognized words"
+            verification = ("not verified" if "not verified" in page_text else
+                            "verified" if "verified" in page_text else "unknown")
+        finally:
+            d.close()
+        log = capfd.readouterr().err
+        result = re.search(r"result ([0-9a-f]+) read (\d+) memo (\d+)/(\d+).*parallel jobs (\d+) reader runs (\d+) columns (\d+)", log)
+        stages = re.search(r"reader stages load/find/closer/lines/numbers/order/words/reread/fingerprint/code "
+                           r"(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)", log)
+        assert result and stages, log
+        reports[budget] = {
+            "hash": result.group(1),
+            "read_ms": int(result.group(2)),
+            "reader_runs": int(result.group(6)),
+            "reader_columns": int(result.group(7)),
+            "rereads": int(stages.group(8)),
+            "verification": verification,
+        }
+        assert reports[budget]["reader_runs"] == 17 + reports[budget]["rereads"], (budget, reports[budget], log)
+        if budget == 0:
+            assert reports[budget]["rereads"] == 0, (budget, reports[budget], log)
+    default = reports[8]
+    with capfd.disabled():
+        for budget, report in reports.items():
+            print(f"grainy-card reread budget {budget}: {report['rereads']} rereads, "
+                  f"{report['reader_runs']} runs/{report['reader_columns']} columns, "
+                  f"{report['read_ms']} ms; verification {report['verification']}; "
+                  f"same result as production budget 8: {report['hash'] == default['hash']}")
+
 def test_haller_rejects_repeated_strokes(hdev, tmp_path):
     page = Image.new("L", (1400, 1800), 225)
     draw = ImageDraw.Draw(page)
