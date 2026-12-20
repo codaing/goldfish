@@ -1,4 +1,4 @@
-"""The vendored engine is the recorded copy: its git tree id is the one of lib/haller/SOURCE (haller/vendor.sh)."""
+"""The engine tree must match the explicitly recorded upstream or Goldfish-patched tree."""
 import subprocess
 from pathlib import Path
 
@@ -15,6 +15,6 @@ def test_tree_id_matches_source():
     if git("rev-parse", "HEAD").returncode:
         pytest.skip("not a git checkout")
     source = dict(l.split(" ", 1) for l in (FIRMWARE / "lib/haller/SOURCE").read_text().splitlines())
-    assert git("rev-parse", "HEAD:firmware/lib/haller/native").stdout.strip() == source["tree"]
+    assert git("rev-parse", "HEAD:firmware/lib/haller/native").stdout.strip() == source.get("goldfish_tree", source["tree"])
     # no local change of the vendored files in the working tree either
     assert git("status", "--porcelain", "--", "lib/haller/native").stdout == ""

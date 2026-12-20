@@ -40,11 +40,23 @@ and its memory floors; their physical-device speedup still needs measuring. Wher
   find/layout, word-reading, fingerprint/code and overlapping JPEG decode times on the review screen. The model,
   detector dimensions, beam width, verification and memory floors are unchanged. After board timing showed
   finding/layout as the bottleneck (15 s of a 25 s scan), the shared inner `wide_2xg` DSP/MAC routine is now
-  placed in SRAM, leaving all other hot kernels in flash to retain the heap budget. The pinned vendor source is
-  untouched: `include/haller_hot.h` selects its existing annotation, and `heap_check.py` checks the linked SRAM
-  address, a 512-byte kernel limit and 256 bytes of spare heap above the app/core requirements. Native network
-  self-tests use `-O3` and the same section/noinline annotation and must match the original expected hashes.
-  Actual board timing must be measured.
+  placed in SRAM, leaving all other hot kernels in flash to retain the heap budget. Physical timing: 22 s
+  (find/words/check 13/8/0 s, JPEG 1 s, 64 rows, 68 KiB memo). Instead of a line-number selector,
+  the small Goldfish patch annotates the kernel directly; `heap_check.py` still verifies the SRAM placement,
+  512-byte kernel limit and 256-byte spare-heap margin. The JPEG lookup remains just two decoder configuration
+  constants, not a separate decoder.
+- **Remove repeated detector work**: both detector passes use the same immutable JPEG/resampled input on Goldfish
+  (the general engine can also accept two different captures, which stays uncached). The free tail of the
+  word memo temporarily holds raw e3 then e2 activation rows from pass 1, in order of compute saved per byte.
+  Only whole rows are kept; the original row dependency schedule stays intact and all misses run normally.
+  No compression, additional heap, smaller row cache, reduced search or discarded live memo entries.
+  The borrowed prefix is cleared on success and failure before word recognition. When paired convolution
+  inputs point to the exact same data, the shared contribution is computed once for both outputs; padding
+  with two zero pointers skips the whole segment. No approximate sparsity or pruning. The upstream tree ID and
+  Goldfish's deliberately patched tree ID are both recorded in `lib/haller/SOURCE`; re-vendoring requires
+  reapplying the small local patch. Native fixed hashes must still match, and cache tests compare same-photo
+  raw map hashes and row callbacks in both orientations, including undersized loans and failure/wipe cases.
+  Actual board timing for these changes must be measured.
 - **Memory** (measured with the engine's memory counters on my test sets, and in the simulator): Haller needs no
   memory of its own. During a reading it borrows three blocks that Goldfish does not use at that time, and wipes them
   before it gives them back:

@@ -5,7 +5,8 @@
 # SOURCE holds the git tree id of the copied directory. A tree id depends only on the files, so it identifies the
 # copy whatever the commit that holds it: `git rev-parse COMMIT:src/seedsigner/helpers/haller/native` in the source
 # repository gives the same id for a commit with these exact files. haller/tests/test_vendored.py checks that the
-# copy in this repository still has that id (no local edit of the vendored files).
+# copy in this repository still has its recorded id. Goldfish may record a separate goldfish_tree for deliberate
+# local patches; re-vendoring replaces those patches and resets SOURCE.
 set -euo pipefail
 src=$1
 commit=${2:-HEAD}

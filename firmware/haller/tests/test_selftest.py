@@ -13,7 +13,7 @@ SIZES = [("224", "288"), ("384", "480")]
 @pytest.fixture(scope="module")
 def build(tmp_path_factory, weights_dir):
     out = tmp_path_factory.mktemp("build")
-    subprocess.run(["make", "-s", "-C", str(SELFTEST), "host", "engine", f"OUT={out}"], check=True)
+    subprocess.run(["make", "-s", "-C", str(SELFTEST), "host", "engine", "cache", f"OUT={out}"], check=True)
     return out
 
 
@@ -51,3 +51,10 @@ def test_engine_selftest_same_hashes(build, weights_dir):
     for i, hw in enumerate(SIZES):
         lines = hashes([build / "hw8_selftest", weights_dir / "haller-2-board.bin", *hw])
         assert [l.split()[-1] for l in lines] == [l.split()[-1] for l in expected()[2 * i:2 * i + 2]]
+
+
+def test_same_photo_cache_bit_exact_and_wiped(build, weights_dir):
+    r = subprocess.run([str(build / "cache_test"), str(weights_dir / "haller-2-board.bin")],
+                       capture_output=True, text=True, check=True)
+    print(r.stdout)
+    assert "cache 69632, used " in r.stdout

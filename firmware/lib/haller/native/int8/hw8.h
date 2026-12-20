@@ -112,6 +112,12 @@ size_t hw8_detector_work_size(const hw8_detector *det, int height, int width, hw
 int hw8_detector_run(const hw8_detector *det, int height, int width, hw8_rows_fn rows, hw8_maps_fn maps, void *ctx,
                      void *work, size_t work_size);
 
+/* Goldfish: identical pixels in both passes ONLY. Optional disjoint
+ * temporary cache for raw intermediate rows, wiped before returning.
+ * A NULL/undersized cache falls back to normal convolution. */
+int hw8_detector_run_cached(const hw8_detector *det, int height, int width, hw8_rows_fn rows, hw8_maps_fn maps,
+                            void *ctx, void *work, size_t work_size, void *cache, size_t cache_size);
+
 /* ---------- student detector (one pass) ---------- */
 
 /* A small detector trained from the Haller-2 detector (haller.student_detector): 3x3 convolutions, some with a dilation

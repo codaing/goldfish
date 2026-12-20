@@ -761,8 +761,20 @@ int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
                      e->height_factor > 0 && e->height_factor != 1.0};
     if (!store || !nwork || d->mw > HW_MAPS_ROW_MAX)
         return HW_FAIL;
+#ifdef HALLER_READER
+    /* input_row ignores pass: both passes read the same immutable photo.
+     * Only the unallocated tail of the word memo is borrowed, never its
+     * entries. The detector wipes the rows before returning. The input
+     * and map callbacks do not allocate in this arena. */
+    void *cache = ctx->arena.failed ? NULL : ctx->arena.next;
+    size_t cache_size = cache ? ctx->arena.left : 0;
+    if (hw8_bench_detector_run_rows_cached(input_row, &src, height, width, sink_row, &sink, nwork, nsize,
+                                          cache, cache_size) <= 0)
+        return HW_FAIL;
+#else
     if (hw8_bench_detector_run_rows(input_row, &src, height, width, sink_row, &sink, nwork, nsize) <= 0)
         return HW_FAIL;
+#endif
 #else
     if (!maps || !nwork)
         return HW_FAIL;
