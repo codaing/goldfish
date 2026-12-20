@@ -62,6 +62,16 @@ static void detector_profile_event(void *ctx, int pass, int slot, int begin) {
         p->started[pi][slot] = 0;
     }
 }
+
+static HallerUse *profile_use;
+static unsigned profile_phase;
+static haller_progress_fn profile_progress;
+static void *profile_progress_user;
+static void haller_profile_progress(const haller_progress *p, void *) {
+    profile_phase = p->stage == HALLER_STAGE_FINGERPRINT || p->stage == HALLER_STAGE_CODE ? 2
+                  : p->stage == HALLER_STAGE_WORDS || p->stage == HALLER_STAGE_REREAD ? 1 : 0;
+    if (profile_progress) profile_progress(p, profile_progress_user);
+}
 #endif
 #ifdef SIM_X11
 // GNU linker wrapping counts actual reader calls without changing the
@@ -74,12 +84,26 @@ static void haller_count_progress(const haller_progress *p, void *) {
     reader_stage = (int)p->stage;
     if (reader_progress) reader_progress(p, reader_progress_user);
 }
+#endif
+#if defined(SIM_X11) || defined(HALLER_LAYER_PROFILE)
 extern "C" int __real_hw8_bench_reader_logits(const uint8_t *, int, float *, void *, size_t);
 extern "C" int __wrap_hw8_bench_reader_logits(const uint8_t *img, int width, float *out, void *work, size_t size) {
+#ifdef HALLER_LAYER_PROFILE
+    const uint64_t started = detector_profile_now_us();
+#endif
+#ifdef SIM_X11
     ++reader_runs;
     reader_columns += (unsigned)width;
     if (reader_stage >= 0 && reader_stage < 10) ++reader_stage_runs[reader_stage];
-    return __real_hw8_bench_reader_logits(img, width, out, work, size);
+#endif
+    const int result = __real_hw8_bench_reader_logits(img, width, out, work, size);
+#ifdef HALLER_LAYER_PROFILE
+    if (profile_use && profile_phase < 3) {
+        profile_use->reader_us[profile_phase] += (uint32_t)(detector_profile_now_us() - started);
+        ++profile_use->reader_calls[profile_phase];
+    }
+#endif
+    return result;
 }
 #endif
 static void haller_parallel(void *, void (*job)(void *), void *a, void *b) {
@@ -105,6 +129,9 @@ size_t haller_small_bytes() { return up16(model_bytes()) + up16(haller_ctx_memor
 static int fingerprint(const char *mnemonic, size_t length, uint8_t out[4], void *) {
     char words[24 * 9];
     if (length >= sizeof(words)) return -1;
+#ifdef HALLER_LAYER_PROFILE
+    const uint64_t started = detector_profile_now_us();
+#endif
     memcpy(words, mnemonic, length);
     words[length] = 0;
     uint8_t seed[BIP39_SEED_LEN_512];
@@ -115,6 +142,12 @@ static int fingerprint(const char *mnemonic, size_t length, uint8_t out[4], void
     secure_zero(words, sizeof(words));
     secure_zero(seed, sizeof(seed));
     secure_zero(&key, sizeof(key));
+#ifdef HALLER_LAYER_PROFILE
+    if (profile_use) {
+        profile_use->fingerprint_us += (uint32_t)(detector_profile_now_us() - started);
+        ++profile_use->fingerprint_calls;
+    }
+#endif
     return ok ? 0 : -1;
 }
 
@@ -149,6 +182,12 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
     reader_stage = HALLER_STAGE_LOAD;
     reader_progress = progress;
     reader_progress_user = user;
+#endif
+#ifdef HALLER_LAYER_PROFILE
+    profile_use = nullptr;
+    profile_phase = 0;
+    profile_progress = nullptr;
+    profile_progress_user = nullptr;
 #endif
     hw8_set_parallel(haller_parallel, nullptr);
     memo = aligned(memo);
@@ -189,12 +228,24 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
 #else
         const haller_progress_fn report_progress = progress;
 #endif
-        err = pic.pixels ? haller_read(ctx, pic.pixels, pic.w, pic.h, pic.w, report_progress, user, r)
+#ifdef HALLER_LAYER_PROFILE
+        profile_use = use;
+        profile_phase = 0;
+        profile_progress = report_progress;
+        profile_progress_user = user;
+        const haller_progress_fn timed_progress = report_progress ? haller_profile_progress : nullptr;
+#else
+        const haller_progress_fn timed_progress = report_progress;
+#endif
+        err = pic.pixels ? haller_read(ctx, pic.pixels, pic.w, pic.h, pic.w, timed_progress, user, r)
               : pic.rows ? haller_read_rows(ctx, pic.rows, pic.rows_user, pic.w, pic.h, pic.band.p, pic.band.n,
-                                            report_progress, user, r)
+                                            timed_progress, user, r)
                          : HALLER_ERR_ARGUMENT;
 #ifdef HALLER_LAYER_PROFILE
         hw8_set_profile(nullptr, nullptr);
+        profile_use = nullptr;
+        profile_progress = nullptr;
+        profile_progress_user = nullptr;
 #endif
 #ifdef SIM_X11
         reader_progress = nullptr;
