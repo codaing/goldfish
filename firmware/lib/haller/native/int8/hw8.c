@@ -424,7 +424,7 @@ HW8_HOT_KERNEL static int segments3x3(const uint8_t *const *rowa, const uint8_t 
 
 /* conv_pool_row with the widened weights (L->ww, ca and cb multiples of 4). Conv pixels are taken two by two: the two
  * columns of a 2 x 2 pooling window, or two neighbouring output pixels without pooling (pw = 1). best: 2 x L->O sums. */
-HW8_HOT_KERNEL static void conv_pool_row_wide(const hw8_layer *L, int ca, int cb, int win, int ph, int pw, int dil,
+HW8_HOT static void conv_pool_row_wide(const hw8_layer *L, int ca, int cb, int win, int ph, int pw, int dil,
                                const uint8_t *const *ra, const uint8_t *const *rb, uint8_t *out, int xb, int xe)
 {
     const int O = L->O, C = ca + cb, wout = win / pw, G = HW8_GROUP;
@@ -775,7 +775,7 @@ typedef struct {
     int xb, xe;
 } head_job;
 
-HW8_HOT_KERNEL static void job_head(void *p)
+HW8_HOT static void job_head(void *p)
 {
     const head_job *j = p;
     const int G = HW8_GROUP, C = j->C, W = j->W, o = j->o;
