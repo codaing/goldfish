@@ -30,6 +30,6 @@ pioenv = env.subst("$PIOENV")  # noqa: F821
 if pioenv == "rp2350_touch_lcd_2":
     # The 2-inch target has enough static RAM for the benchmark's hot kernels.
     # The 3.5-inch target keeps that RAM for its larger Haller work budget.
-    env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\\\".time_critical.hw8\\\")))'"])  # noqa: F821
+    env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
 elif pioenv == "haller_selftest":
-    env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\\\".time_critical.hw8\\\")))'"])  # noqa: F821
+    env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
