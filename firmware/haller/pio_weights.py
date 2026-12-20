@@ -26,5 +26,10 @@ else:
 
 env.Append(CPPDEFINES=[("HW8_WEIGHTS_FILE", '\\"%s\\"' % board)])  # noqa: F821
 env.Append(CPPDEFINES=[("HALLER_MODEL_FILE", '\\"%s\\"' % (out / "haller-2.bin"))])  # noqa: F821
-if env.subst("$PIOENV") == "haller_selftest":  # noqa: F821
+pioenv = env.subst("$PIOENV")  # noqa: F821
+if pioenv.startswith("rp2350_touch_lcd_"):
+    # Keep the detector's inner convolution loops in SRAM, as in the
+    # standalone Cortex-M33 benchmark. Avoid instruction fetches from XIP flash.
+    env.Append(CPPDEFINES=[("HW8_HOT", '__attribute__((section(".time_critical.hw8")))')])  # noqa: F821
+elif pioenv == "haller_selftest":
     env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
