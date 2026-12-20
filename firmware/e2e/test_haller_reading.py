@@ -189,6 +189,44 @@ def test_haller_memo_and_rereads_on_handwritten_24word_page(tmp_path, monkeypatc
                   f"reader {report['reader_runs']} runs/{report['reader_columns']} columns; "
                   f"rereads {report['stages'][7]}; stages {report['stages']}")
 
+def test_haller_reread_budget_sweep_on_handwritten_24word_page(tmp_path, monkeypatch, capfd):
+    """Find the smallest reread budget that preserves the full-budget recognition result."""
+    monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
+    reports = {}
+    for budget in (0, 4, 8, 12, 16):
+        env = {
+            "SIM_HALLER_UI_SCRATCH": "1",
+            "SIM_HALLER_MAX_REREADS": str(budget),
+        }
+        d = Device(tmp_path, env=env)
+        try:
+            d.tap("Scan")
+            d.show_page(SAMPLES / "handwritten_page.png")
+            d.wait_for(lambda: d.screen == "PAGE_REVIEW", ms=60000,
+                       what=f"Haller to read handwritten page with reread budget {budget}")
+            assert d.text(), "Haller reached review without rendering recognized words"
+        finally:
+            d.close()
+        log = capfd.readouterr().err
+        result = re.search(r"result ([0-9a-f]+) read (\d+) memo (\d+)/(\d+).*parallel jobs (\d+) reader runs (\d+) columns (\d+)", log)
+        stages = re.search(r"reader stages load/find/closer/lines/numbers/order/words/reread/fingerprint/code "
+                           r"(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)", log)
+        assert result and stages, log
+        reports[budget] = {
+            "hash": result.group(1),
+            "read_ms": int(result.group(2)),
+            "reader_runs": int(result.group(6)),
+            "reader_columns": int(result.group(7)),
+            "rereads": int(stages.group(8)),
+        }
+        assert reports[budget]["rereads"] <= budget, (budget, reports[budget], log)
+    full_hash = reports[16]["hash"]
+    with capfd.disabled():
+        for budget, report in reports.items():
+            print(f"reread budget {budget}: {report['rereads']} actual rereads, "
+                  f"{report['reader_runs']} reader runs/{report['reader_columns']} columns, "
+                  f"{report['read_ms']} ms; same result as 16: {report['hash'] == full_hash}")
+
 def test_haller_rejects_repeated_strokes(hdev, tmp_path):
     page = Image.new("L", (1400, 1800), 225)
     draw = ImageDraw.Draw(page)
