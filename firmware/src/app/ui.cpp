@@ -2419,6 +2419,8 @@ static uint32_t hl_phase_ms[3], hl_phase_tick, hl_jpeg_ms;
 static uint32_t hl_capture_us, hl_encode_us;
 static bool hl_sensor_jpeg_attempted, hl_sensor_jpeg_used;
 static uint32_t hl_detector_us[2][15];
+static uint32_t hl_reader_us[3], hl_fingerprint_us;
+static unsigned hl_reader_calls[3], hl_fingerprint_calls;
 #endif
 static uint32_t haller_now_ms() {
 #ifdef SIM_X11
@@ -2472,6 +2474,9 @@ static void haller_flow_wipe() {
     hl_capture_us = hl_encode_us = 0;
     hl_sensor_jpeg_attempted = hl_sensor_jpeg_used = false;
     memset(hl_detector_us, 0, sizeof(hl_detector_us));
+    memset(hl_reader_us, 0, sizeof(hl_reader_us));
+    memset(hl_reader_calls, 0, sizeof(hl_reader_calls));
+    hl_fingerprint_us = hl_fingerprint_calls = 0;
 #endif
     secure_zero(hl_fp_text, sizeof(hl_fp_text));
     secure_zero(hl_words, sizeof(hl_words));
@@ -2737,6 +2742,9 @@ static void haller_page_tick() {
     memset(hl_phase_ms, 0, sizeof(hl_phase_ms));
 #ifdef HALLER_LAYER_PROFILE
     memset(hl_detector_us, 0, sizeof(hl_detector_us));
+    memset(hl_reader_us, 0, sizeof(hl_reader_us));
+    memset(hl_reader_calls, 0, sizeof(hl_reader_calls));
+    hl_fingerprint_us = hl_fingerprint_calls = 0;
 #endif
     hl_progress_percent = hl_progress_word = -1;
     // Reserve the largest block first. If the general heap cannot give us
@@ -2859,6 +2867,10 @@ static void haller_page_tick() {
     haller_profile_tick(hl_phase);
 #ifdef HALLER_LAYER_PROFILE
     memcpy(hl_detector_us, use.detector_us, sizeof(hl_detector_us));
+    memcpy(hl_reader_us, use.reader_us, sizeof(hl_reader_us));
+    memcpy(hl_reader_calls, use.reader_calls, sizeof(hl_reader_calls));
+    hl_fingerprint_us = use.fingerprint_us;
+    hl_fingerprint_calls = use.fingerprint_calls;
 #endif
     // Return the scratch block before constructing any review/error UI.
     const bool scratch_available = scratch_raw != nullptr;
@@ -3584,6 +3596,20 @@ static void build_page_review() {
             lv_obj_t *capture_profile = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
             lv_obj_set_width(capture_profile, CW);
             lv_obj_align(capture_profile, LV_ALIGN_TOP_MID, 0, BAR + 108);
+            snprintf(line, sizeof(line), "Reader find/words/check: %u/%u/%u ms",
+                     (unsigned)(hl_reader_us[0] / 1000),
+                     (unsigned)(hl_reader_us[1] / 1000),
+                     (unsigned)(hl_reader_us[2] / 1000));
+            lv_obj_t *reader_profile = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
+            lv_obj_set_width(reader_profile, CW);
+            lv_obj_align(reader_profile, LV_ALIGN_TOP_MID, 0, BAR + 126);
+            list_y += 18;
+            snprintf(line, sizeof(line), "Reader calls: %u/%u/%u · BIP39/BIP32: %u ms (%u)",
+                     hl_reader_calls[0], hl_reader_calls[1], hl_reader_calls[2],
+                     (unsigned)(hl_fingerprint_us / 1000), hl_fingerprint_calls);
+            lv_obj_t *crypto_profile = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
+            lv_obj_set_width(crypto_profile, CW);
+            lv_obj_align(crypto_profile, LV_ALIGN_TOP_MID, 0, BAR + 144);
             list_y += 18;
             char detector[192];
             snprintf(detector, sizeof(detector),
@@ -3611,7 +3637,7 @@ static void build_page_review() {
                      (unsigned)((hl_detector_us[1][14] + 5000) / 10000));
             lv_obj_t *detector_profile = text(scr, detector, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
             lv_obj_set_width(detector_profile, CW);
-            lv_obj_align(detector_profile, LV_ALIGN_TOP_MID, 0, BAR + 126);
+            lv_obj_align(detector_profile, LV_ALIGN_TOP_MID, 0, BAR + 162);
             list_y += 72;
 #endif
         }
