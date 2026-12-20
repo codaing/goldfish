@@ -46,8 +46,10 @@ int main(void) {
     assert(hw_memo_find(&ctx, crop, 1, 4, entry.hash) == NULL);
 
     entry.pixels = crop; /* when a pixel copy exists, verify it too */
-    assert(hw_memo_find(&ctx, crop, 2, 2, entry.hash) == &entry);
+    entry.hash = hw_crop_hash(other, 2, 2); /* simulate a first-hash collision */
     assert(hw_memo_find(&ctx, other, 2, 2, entry.hash) == NULL);
+    entry.hash = hw_crop_hash(crop, 2, 2);
+    assert(hw_memo_find(&ctx, crop, 2, 2, entry.hash) == &entry);
     return 0;
 }
 """
