@@ -35,7 +35,8 @@ Not yet run on a real board. Where each statement comes from:
   - the camera frame, for what the reading finds on the page: 86,400 bytes on the 2-inch board and 118,784 bytes on
     the 3.5-inch board. In the test sets, the peak was 67 KB on a typical page, 81 KB for 99 % of pages, and 106 KB
     at most; 128 KB held all of them. The larger 3.5-inch buffer reuses 20 KiB saved by its single 16-line LCD draw
-    buffer (the LCD flush is blocking), without reducing the app or core heap budgets. If the reading still runs out
+    buffer (the LCD flush is blocking), without reducing the app or core heap budgets. The signer now uses
+    four LCD rows per draw buffer instead of 16, donating another 7 KiB to LVGL without reducing this arena. If the reading still runs out
     of memory, the error screen reports its last phase and estimates of the bytes written in the three blocks.
     A page that cannot be read never produces a partial seed.
     At the end of a reading, once what it found is no longer needed, the frame also holds the analysis of the words
@@ -45,7 +46,10 @@ Not yet run on a real board. Where each statement comes from:
     and result are allocated from its available smaller blocks instead. A minimal static reading message
     replaces the live progress UI so LVGL can lend the large scratch block, with no screen changes while it
     is held. The entire scratch block is wiped and returned before showing results. Both memory paths run
-    the same recognizer and preserve the same search arena;
+    the same recognizer and preserve the same search arena. The LVGL pool on Haller signers is 103 KiB:
+    the original 96 KiB left only 72,976 contiguous bytes in the forced-fallback simulator test, despite
+    84,664 bytes being free. The larger pool is funded by the synchronous display-buffer savings, not
+    the application heap or search arena;
   - the preview buffer (43,200 bytes), which no screen shows during a reading: its aligned tail holds the small
     model metadata and context, and its front holds the cache of network outputs (at least 36 KiB, the measured
     MEMO_FLOOR for a table of 32 entries). HW_UNPACKED is required: on ARM the model opener otherwise tries to

@@ -82,16 +82,20 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *a, uint8_t *px) {
 }
 
 // flush_cb is synchronous: it calls spi_write_blocking and signals ready
-// before returning. One 16-line buffer is sufficient on the 3.5-inch
-// board, freeing 20 KiB for the handwriting search arena. Leave the
-// original 2-inch configuration alone.
-#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+// before returning, so double buffering cannot overlap rendering and I/O.
+// On the 3.5-inch signer, 4 instead of 16 lines saves 7,680 bytes to expand
+// LVGL by 7 KiB for Haller's contiguous alternate scratch block. On the
+// 2-inch signer, one unchanged 40-line buffer likewise pays for the pool.
+// Leave non-signer diagnostic builds' original buffer sizes unchanged.
+#if defined(GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5) && defined(HALLER_READER)
+constexpr int DISPLAY_BUF_LINES = 4;
+#elif defined(GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5)
 constexpr int DISPLAY_BUF_LINES = 16;
 #else
 constexpr int DISPLAY_BUF_LINES = 40;
 #endif
 alignas(LV_DRAW_BUF_ALIGN) static uint8_t buf1[LCD_W * DISPLAY_BUF_LINES * 2];
-#ifndef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+#if !defined(GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5) && !defined(HALLER_READER)
 alignas(LV_DRAW_BUF_ALIGN) static uint8_t buf2[LCD_W * DISPLAY_BUF_LINES * 2];
 #endif
 
@@ -127,7 +131,7 @@ lv_display_t *display_init() {
     lv_display_t *d = lv_display_create(LCD_W, LCD_H);
     lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(d, flush_cb);
-#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+#if defined(GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5) || defined(HALLER_READER)
     lv_display_set_buffers(d, buf1, nullptr, sizeof(buf1), LV_DISPLAY_RENDER_MODE_PARTIAL);
 #else
     lv_display_set_buffers(d, buf1, buf2, sizeof(buf1), LV_DISPLAY_RENDER_MODE_PARTIAL);
