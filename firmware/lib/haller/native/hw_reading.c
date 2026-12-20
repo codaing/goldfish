@@ -199,36 +199,25 @@ static int read_word(hw_ctx *ctx, const hw_layout *l, int k, int variant, double
     out->ink = 1;
     const int n = e->words;
     hw_arena a = hw_scratch(ctx);
-    float *model = hw_take(&a, (size_t)n * sizeof(float)), *lead = hw_take(&a, (size_t)n * sizeof(float));
-    if (a.failed)
-        return HW_FAIL;
-    uint8_t *keep = a.next;   /* keep the two output arrays; recycle raw decoder work below */
     float *raw;
     if (word_raw(ctx, m, &a, &raw))
         return HW_FAIL;
-    float *shortf = hw_take(&a, (size_t)n * sizeof(float));
-    if (a.failed)
-        return HW_FAIL;
-    for (int i = 0; i < n; i++)
-        shortf[i] = -__builtin_inff();
-    for (int j = 0; j < e->abbreviated; j++)
-        shortf[e->abbreviable[j]] = raw[n + j];
-    /* evidence of an abbreviation: best abbreviated form less best full word (float32) */
-    float best_full = raw[0], best_short = shortf[0];
-    for (int i = 1; i < n; i++) {
-        if (raw[i] > best_full)
-            best_full = raw[i];
-        if (shortf[i] > best_short)
-            best_short = shortf[i];
-    }
-    *evidence = (double)(best_short - best_full);
-    hw_combine_forms(raw, shortf, n, (float)penalty, s->abbreviations, model, lead);
-    hw_rewind(&a, keep);   /* raw scores are consumed; no per-crop dictionary arrays live in the memo */
+    float *model = hw_take(&a, (size_t)n * sizeof(float)), *lead = hw_take(&a, (size_t)n * sizeof(float));
     ranked *r = hw_take(&a, (size_t)n * sizeof(ranked)), *tmp = hw_take(&a, (size_t)n * sizeof(ranked));
     float *merged = hw_take(&a, (size_t)HW_NUM_CLASSES * m->frames * sizeof(float));
     float *work = hw_take(&a, (size_t)(m->frames + 1) * sizeof(float));
     if (a.failed)
         return HW_FAIL;
+    /* evidence of an abbreviation: best abbreviated form less best full word (float32) */
+    float best_full = raw[0], best_short = -__builtin_inff();
+    for (int i = 1; i < n; i++)
+        if (raw[i] > best_full)
+            best_full = raw[i];
+    for (int j = 0; j < e->abbreviated; j++)
+        if (raw[n + j] > best_short)
+            best_short = raw[n + j];
+    *evidence = (double)(best_short - best_full);
+    hw_combine_raw_forms(raw, e->abbreviable, e->abbreviated, n, (float)penalty, s->abbreviations, model, lead);
     const float temperature = (float)s->temperature;
     for (int i = 0; i < n; i++)
         r[i].score = model[i] / temperature, r[i].index = i;
