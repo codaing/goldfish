@@ -621,7 +621,7 @@ static int det_cut_down(hw_ctx *ctx, hw_det *d, hw_maps *m)
 }
 #endif
 
-int hw_detect(hw_ctx *ctx, const int *region, int detector_width, int detector_height, hw_det *d)
+static int hw_detect_sized(hw_ctx *ctx, const int *region, int detector_width, int detector_height, hw_det *d)
 {
     const hw_engine *e = ctx->e;
     int x0 = 0, y0 = 0, x1 = ctx->pw, y1 = ctx->ph;
@@ -845,6 +845,12 @@ int hw_detect(hw_ctx *ctx, const int *region, int detector_width, int detector_h
 #endif
 }
 
+/* Keep the original public helper signature for existing Haller callers. */
+int hw_detect(hw_ctx *ctx, const int *region, hw_det *d)
+{
+    return hw_detect_sized(ctx, region, HW_DETECTOR_WIDTH, HW_DETECTOR_HEIGHT, d);
+}
+
 /* ---------- region of the document, detections of the photo ---------- */
 
 /* extent on the photo of the points of the document (output pixels mapped by hw_to_photo) */
@@ -953,7 +959,7 @@ int hw_detections(hw_ctx *ctx, hw_det **out)
         const int first_width = coarse ? HW_DETECTOR_COARSE_WIDTH : HW_DETECTOR_WIDTH;
         const int first_height = coarse ? HW_DETECTOR_COARSE_HEIGHT : HW_DETECTOR_HEIGHT;
         hw_det *d = hw_take(&ctx->search, sizeof(hw_det));
-        if (!d || hw_detect(ctx, NULL, first_width, first_height, d))
+        if (!d || hw_detect_sized(ctx, NULL, first_width, first_height, d))
             return HW_FAIL;
         int region[4];
 #ifdef HW_MAP_STATS
@@ -977,7 +983,7 @@ int hw_detections(hw_ctx *ctx, hw_det **out)
             ctx->search = before;
 #endif
             hw_det *closer = hw_take(&ctx->search, sizeof(hw_det));
-            if (!closer || hw_detect(ctx, found ? region : NULL, HW_DETECTOR_WIDTH, HW_DETECTOR_HEIGHT, closer))
+            if (!closer || hw_detect_sized(ctx, found ? region : NULL, HW_DETECTOR_WIDTH, HW_DETECTOR_HEIGHT, closer))
                 return HW_FAIL;
             d = closer;
         }
