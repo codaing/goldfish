@@ -198,3 +198,7 @@ Goldfish is MIT licensed (`LICENSE`, Alby Inc.). The Haller engine in `lib/halle
 (`lib/haller/LICENSE.md`, the license of the repository it is copied from); the correctly rounded math functions
 in it come from CORE-MATH (MIT, notices in their files). The Haller-2 weights are published under the MIT license
 with the haller-2 release. The self test and the scripts of this folder are MIT licensed, as the rest of Goldfish.
+
+### Diagnostic: inner DSP kernel in SRAM
+
+The 3.5-inch profile build generates a copy of `int8/hw8.c` outside the vendor tree and adds a section attribute to the shared `wide_2xg` integer convolution loop only. The default firmware and upstream sources are unmodified. The preceding diagnostic used a 12 KiB flash weight block; keep that setting fixed for this A/B test. The post-link check verifies that the routine is actually in main SRAM and the ordinary heap floor still applies. Compare the reader find/words/check timings and total read time on the same test page; this is an experimental placement change, not an asserted speedup.
