@@ -545,7 +545,7 @@ static int read_layout(hw_ctx *ctx, const hw_layout *l, double min_seed_probabil
         if (reread_env && *reread_env) {
             char *end;
             const long value = strtol(reread_env, &end, 10);
-            if (!*end && value >= 0 && value <= HALLER_MAX_WORDS)
+            if (!*end && value >= 0 && value <= count)
                 max_rereads = (int)value;
         }
 #endif
