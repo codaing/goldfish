@@ -129,6 +129,7 @@ static uint sm, prog_offset;
 static int dma_ch;
 static bool still_held;        // the app has `frame` as its still: stopping leaves it be
 static bool zoomed;            // the sensor outputs CAM_W * CAM_ZOOM x CAM_H * CAM_ZOOM
+static bool jpeg_mode;          // the sensor's optional whole-frame JPEG path
 static volatile uint32_t armed_ms;
 static bool asleep;
 static bool long_exp;          // Scan seed: up to 4 bands of exposure, not 1
@@ -212,6 +213,11 @@ static void set_size(int w, int h) {
     wr(0x380a, h >> 8); wr(0x380b, h & 0xff);
 }
 
+static void set_window_y(int first, int last) {
+    wr(0x3802, first >> 8); wr(0x3803, first & 0xff);
+    wr(0x3806, last >> 8); wr(0x3807, last & 0xff);
+}
+
 // Which way up the picture comes depends on the module. The camera in
 // Waveshare's -C kit (DC-5M21-5640-803-V1) sends it mirrored left to right.
 // Others (FD5640 500W-V11, from Amazon) sit the other way round in their
@@ -225,7 +231,25 @@ static bool turned;   // false: the kit's camera
 
 static void orient() {
     wr(0x3820, turned ? 0x07 : 0x01);
+    wr(0x3821, (turned ? 0x00 : 0x06) | (jpeg_mode ? 0x20 : 0x00));
+}
+
+// Return to the preview's raw Y8 mode after an experimental JPEG capture.
+// The original full sensor window is restored too, so the next scan has the
+// exact same field of view and exposure path as before.
+static void restore_y8_mode() {
+    if (!jpeg_mode) return;
+    jpeg_mode = false;
     wr(0x3821, turned ? 0x00 : 0x06);
+    wr(0x4300, 0x10);  // Y8
+    wr(0x501f, 0x00);
+    wr(0x3002, 0x1c);
+    wr(0x3006, 0xc3);
+    wr(0x471c, 0xd0);
+    wr(0x4713, 0x02);
+    set_window_y(26, 1946);
+    set_size(CAM_W, CAM_H);
+    zoomed = false;
 }
 
 void platform_camera_rotate() {
@@ -487,11 +511,113 @@ static bool wait_frames(int n) {
     return true;
 }
 
+// Capture one complete OV5640 JPEG frame into the camera's existing frame
+// arena. JPEG mode 1 presents the compressed frame as one HREF interval with
+// gated PCLK, so the existing PIO byte sampler can DMA it without a copy.
+const uint8_t *platform_camera_jpeg(size_t *size) {
+    if (size) *size = 0;
+#ifndef HALLER_CAMERA_JPEG
+    return nullptr;
+#else
+    if (!size || !still_held || state == CAM_OFF || state == CAM_FAILED) return nullptr;
+    stop_capture();
+    if (asleep) {
+        wr(0x3008, 0x02);
+        asleep = false;
+    }
+    set_focus(true);
+
+    const int zw = CAM_W * CAM_ZOOM;
+    const int zh = OUT_H * CAM_ZOOM;
+    // The Y8 path reads the middle 180 rows of a 320-row preview. Crop the
+    // sensor window to the same 180 rows before asking its JPEG engine for
+    // 480x360; the 6:1 raw-to-preview scale is unchanged.
+    const int sensor_y0 = 26 + OUT_Y * 6;
+    const int sensor_y1 = 26 + (OUT_Y + OUT_H) * 6;
+    wr(0x3002, 0x00);
+    wr(0x3006, 0xff);
+    wr(0x471c, 0x50);
+    wr(0x501f, 0x00);
+    wr(0x4300, 0x30);  // YUV422 into the OV5640 JPEG encoder
+    wr(0x4713, 0x01);  // compression mode 1: one HREF interval per frame
+    wr(0x4407, 10);    // high-quality JPEG; the existing arena is ample at 480x360
+    jpeg_mode = true;
+    orient();
+    set_window_y(sensor_y0, sensor_y1);
+    set_size(zw, zh);
+    zoomed = true;
+    if (!wait_frames(2)) {
+        restore_y8_mode();
+        snprintf(cam_err, sizeof(cam_err), "No image within 1s");
+        return nullptr;
+    }
+
+    memset(frame, 0, sizeof(frame));
+    ready = -1;
+    shown = -1;
+    dma_channel_set_irq0_enabled(dma_ch, false);
+    dma_channel_abort(dma_ch);
+    dma_channel_acknowledge_irq0(dma_ch);
+    restart_sm(0);
+    dma_channel_config dc = dma_channel_get_default_config(dma_ch);
+    channel_config_set_read_increment(&dc, false);
+    channel_config_set_write_increment(&dc, true);
+    channel_config_set_transfer_data_size(&dc, DMA_SIZE_8);
+    channel_config_set_dreq(&dc, pio_get_dreq(pio, sm, false));
+    dma_channel_configure(dma_ch, &dc, frame, &pio->rxf[sm], sizeof(frame), true);
+    pio_sm_set_enabled(pio, sm, true);
+    state = CAM_BUSY;
+
+    // The CPU and PIO both wait for VSYNC low->high. The next falling edge
+    // ends the same frame; aborting on that edge leaves the DMA count exact.
+    bool started = wait_frames(1);
+    uint32_t t0 = millis();
+    while (started && gpio_get(PIN_CAM_VSYNC) && dma_channel_is_busy(dma_ch) &&
+           millis() - t0 < 1000) {}
+    const bool frame_end = started && !gpio_get(PIN_CAM_VSYNC);
+    const bool full = !dma_channel_is_busy(dma_ch);
+    uint32_t drain = micros();
+    while (frame_end && !full && !pio_sm_is_rx_fifo_empty(pio, sm) &&
+           micros() - drain < 10000) {}
+    const bool drained = pio_sm_is_rx_fifo_empty(pio, sm);
+    const size_t n = sizeof(frame) - dma_channel_get_trans_count(dma_ch);
+    dma_channel_abort(dma_ch);
+    dma_channel_acknowledge_irq0(dma_ch);
+    pio_sm_set_enabled(pio, sm, false);
+    pio_sm_clear_fifos(pio, sm);
+    state = CAM_IDLE;
+
+    if (!frame_end || full || !drained || n < 4 || n > sizeof(frame)) {
+        restore_y8_mode();
+        snprintf(cam_err, sizeof(cam_err), "JPEG capture failed");
+        return nullptr;
+    }
+
+    size_t soi = (size_t)-1, eoi = (size_t)-1;
+    for (size_t i = 0; i + 1 < n && i < 64; i++)
+        if (frame[i] == 0xff && frame[i + 1] == 0xd8) { soi = i; break; }
+    if (soi != (size_t)-1) {
+        for (size_t i = soi + 2; i + 1 < n; i++)
+            if (frame[i] == 0xff && frame[i + 1] == 0xd9) { eoi = i; break; }
+    }
+    if (soi == (size_t)-1 || eoi == (size_t)-1) {
+        restore_y8_mode();
+        snprintf(cam_err, sizeof(cam_err), "JPEG markers missing");
+        return nullptr;
+    }
+    *size = eoi + 2 - soi;
+    if (soi) memmove(frame, frame + soi, *size);
+    cam_err[0] = 0;
+    return frame;
+#endif
+}
+
 bool platform_camera_band(int y0, int rows, uint8_t *buf) {
     const int zw = CAM_W * CAM_ZOOM, zh = CAM_H * CAM_ZOOM;
     if (state == CAM_OFF || state == CAM_FAILED || y0 < 0 || rows <= 0 || y0 + rows > OUT_H * CAM_ZOOM) return false;
     y0 += OUT_Y * CAM_ZOOM;   // the still's rows are the preview's: the middle of the frame
     stop_capture();
+    restore_y8_mode();       // a failed experimental JPEG capture falls back to the raw band path
     bool settle = asleep || !zoomed;
     if (asleep) {
         wr(0x3008, 0x02);
@@ -546,6 +672,7 @@ bool platform_camera_band(int y0, int rows, uint8_t *buf) {
 void platform_camera_stop() {
     if (state == CAM_OFF || state == CAM_FAILED || asleep) return;
     stop_capture();
+    restore_y8_mode();
     ready = -1;
     // the frame can be a picture of a seed QR (or the app's still: wiped when it's done)
     if (!still_held) memset(frame, 0, sizeof(frame));
