@@ -871,7 +871,7 @@ static void add_point(extent *e, const hw_det *d, double u, double v)
 /* region of the photo holding the document: the extent of the word boxes and card kernels (with line channels,
    also of the number and line boxes), widened by zoom_margin. 1 and the region (x0, y0, x1, y1); 0 for too few
    points or a region not smaller than zoom_share of the photo */
-static int document_region(hw_ctx *ctx, const hw_det *d, int *region)
+static int document_region(hw_ctx *ctx, const hw_det *d, int *region, double margin_share)
 {
     const hw_settings *s = ctx->s;
     extent e = {0, 0, 0, 0, 0};
@@ -924,7 +924,7 @@ static int document_region(hw_ctx *ctx, const hw_det *d, int *region)
                     add_point(&e, d, q[2 * j], q[2 * j + 1]);
             }
     }
-    const double mx = s->zoom_margin * (e.xmax - e.xmin), my = s->zoom_margin * (e.ymax - e.ymin);
+    const double mx = margin_share * (e.xmax - e.xmin), my = margin_share * (e.ymax - e.ymin);
     long long x0 = (long long)(e.xmin - mx), x1 = (long long)(e.xmax + mx) + 1;
     long long y0 = (long long)(e.ymin - my), y1 = (long long)(e.ymax + my) + 1;
     if (x0 < 0) x0 = 0;
@@ -959,7 +959,9 @@ int hw_detections(hw_ctx *ctx, hw_det **out)
 #ifdef HW_MAP_STATS
         const int first_boxes = ctx->nboxes;   /* boxes of the first (coarse, when enabled) detection */
 #endif
-        const int found = document_region(ctx, d, region);
+        /* The coarse boxes are less precise; give their ROI a wider safety margin. */
+        const double margin = coarse && ctx->s->zoom_margin < 0.25 ? 0.25 : ctx->s->zoom_margin;
+        const int found = document_region(ctx, d, region, margin);
         if (found < 0)
             return HW_FAIL;
         /* A coarse detection is only a locator, never the final result. If it
