@@ -230,6 +230,54 @@ def test_haller_reread_budget_sweep_on_handwritten_24word_page(tmp_path, monkeyp
                   f"{report['read_ms']} ms; hash {report['hash']}; "
                   f"same result as production budget 8: {report['hash'] == default_hash}")
 
+def test_haller_memo_and_rereads_on_grainy_card(tmp_path, monkeypatch, capfd):
+    """Check memo and reread behavior on the lower-quality board-card sample."""
+    monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
+    reports = {}
+    for mode, preview_memo in (("adaptive", False), ("baseline", True)):
+        env = {"SIM_HALLER_UI_SCRATCH": "1"}
+        if preview_memo:
+            env["SIM_HALLER_PREVIEW_MEMO"] = "1"
+        d = Device(tmp_path, env=env)
+        try:
+            d.tap("Scan")
+            d.show_page(SAMPLES / "board_grainy_card.png")
+            d.wait_for(lambda: d.screen == "PAGE_REVIEW", ms=60000,
+                       what=f"Haller to read board_grainy_card.png with {mode} memo")
+            assert d.text(), "Haller reached review without rendering recognized words"
+        finally:
+            d.close()
+        log = capfd.readouterr().err
+        result = re.search(r"result ([0-9a-f]+) read (\d+) memo (\d+)/(\d+).*parallel jobs (\d+) reader runs (\d+) columns (\d+)", log)
+        cache = re.search(r"band (\d+) rows decoded (\d+); scratch UI", log)
+        stages = re.search(r"reader stages load/find/closer/lines/numbers/order/words/reread/fingerprint/code "
+                           r"(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)", log)
+        profile = re.search(r"profile milliseconds find/layout (\d+) words (\d+) verify (\d+) JPEG (\d+)", log)
+        assert result and cache and stages and profile, log
+        assert "JPEG preserved 1" in log, log
+        reports[mode] = {
+            "hash": result.group(1),
+            "read_ms": int(result.group(2)),
+            "memo_used": int(result.group(3)),
+            "memo_capacity": int(result.group(4)),
+            "band_bytes": int(cache.group(1)),
+            "rows_decoded": int(cache.group(2)),
+            "reader_runs": int(result.group(6)),
+            "reader_columns": int(result.group(7)),
+            "stages": tuple(int(stages.group(i)) for i in range(1, 11)),
+            "phases": tuple(int(profile.group(i)) for i in range(1, 5)),
+        }
+    adaptive, baseline = reports["adaptive"], reports["baseline"]
+    assert adaptive["hash"] == baseline["hash"], reports
+    assert adaptive["reader_runs"] <= baseline["reader_runs"], reports
+    assert adaptive["reader_columns"] <= baseline["reader_columns"], reports
+    with capfd.disabled():
+        for mode, report in reports.items():
+            print(f"grainy-card {mode}: read {report['read_ms']} ms; memo "
+                  f"{report['memo_used']}/{report['memo_capacity']} bytes; "
+                  f"reader {report['reader_runs']} runs/{report['reader_columns']} columns; "
+                  f"rereads {report['stages'][7]}; stages {report['stages']}")
+
 def test_haller_rejects_repeated_strokes(hdev, tmp_path):
     page = Image.new("L", (1400, 1800), 225)
     draw = ImageDraw.Draw(page)
