@@ -42,6 +42,10 @@ void platform_camera_stop();
 //   platform_camera_still_free(), which wipes it; once done with the picture
 //   the app may write over *room bytes from it (at least width x height:
 //   reading a page keeps its strips there).
+// Optional whole-picture JPEG from the camera's hardware encoder. The board may
+// return it in its frame buffer; simulators and builds without the experimental
+// sensor-JPEG path return nullptr. The caller re-encodes its luma as row-indexed gray JPEG.
+const uint8_t *platform_camera_jpeg(size_t *size);
 // - platform_camera_band: rows [y0, y0 + rows) of a fresh picture of the
 //   still's view CAM_ZOOM times as large (width * CAM_ZOOM wide), into buf: the board can't hold
 //   all of it, so the words' strips are cut band by band. Works after
