@@ -2615,6 +2615,9 @@ static bool haller_page_start() {
             lv_free(work);
         }
     }
+    // The page still stays in frame's first slot; the temporary JPEG lives in
+    // the spare tail and must not become stale bytes in Haller's search arena.
+    if (camera_jpeg && camera_jpeg_n) secure_zero((void *)camera_jpeg, camera_jpeg_n);
 #endif
 
     // Fallback: capture raw Y8 bands and encode them directly. This remains
