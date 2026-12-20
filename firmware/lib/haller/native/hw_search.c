@@ -869,7 +869,7 @@ static void add_point(extent *e, const hw_det *d, double u, double v)
 }
 
 /* region of the photo holding the document: the extent of the word boxes and card kernels (with line channels,
-   also of the number and line boxes), widened by zoom_margin. 1 and the region (x0, y0, x1, y1); 0 for too few
+   also of the number and line boxes), widened by margin_share. 1 and the region (x0, y0, x1, y1); 0 for too few
    points or a region not smaller than zoom_share of the photo */
 static int document_region(hw_ctx *ctx, const hw_det *d, int *region, double margin_share)
 {

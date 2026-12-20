@@ -2,4 +2,4 @@ repository https://github.com/haller-project/seedsigner-haller
 branch haller-2-lite
 path src/seedsigner/helpers/haller/native
 tree 531ba0b1577279ed9e4706cbc84a8934b6365c26
-goldfish_tree c6be445d1106cff662c135d8c4f40a242b6ff881
+goldfish_tree 455221ec77e23e1b442c0ce1f837b4c567cba43e
