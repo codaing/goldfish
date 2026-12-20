@@ -169,7 +169,7 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
     use->reader_runs = reader_runs;
     use->reader_columns = reader_columns;
     fprintf(stderr, "haller: reader stages load/find/closer/lines/numbers/order/words/reread/fingerprint/code "
-                    "%u/%u/%u/%u/%u/%u/%u/%u/%u/%u\\n",
+                    "%u/%u/%u/%u/%u/%u/%u/%u/%u/%u\n",
             reader_stage_runs[0], reader_stage_runs[1], reader_stage_runs[2], reader_stage_runs[3],
             reader_stage_runs[4], reader_stage_runs[5], reader_stage_runs[6], reader_stage_runs[7],
             reader_stage_runs[8], reader_stage_runs[9]);
