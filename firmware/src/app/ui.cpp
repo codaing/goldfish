@@ -2417,6 +2417,7 @@ static unsigned hl_band_rows, hl_memo_kib;
 static uint32_t hl_phase_ms[3], hl_phase_tick, hl_jpeg_ms;
 #ifdef HALLER_LAYER_PROFILE
 static uint32_t hl_capture_us, hl_encode_us;
+static bool hl_sensor_jpeg_attempted, hl_sensor_jpeg_used;
 static uint32_t hl_detector_us[2][15];
 #endif
 static uint32_t haller_now_ms() {
@@ -2469,6 +2470,7 @@ static void haller_flow_wipe() {
     memset(hl_phase_ms, 0, sizeof(hl_phase_ms));
 #ifdef HALLER_LAYER_PROFILE
     hl_capture_us = hl_encode_us = 0;
+    hl_sensor_jpeg_attempted = hl_sensor_jpeg_used = false;
     memset(hl_detector_us, 0, sizeof(hl_detector_us));
 #endif
     secure_zero(hl_fp_text, sizeof(hl_fp_text));
@@ -2582,9 +2584,13 @@ static bool haller_page_start() {
     const int zw = page_w * CAM_ZOOM, zh = page_h * CAM_ZOOM;
 #ifdef HALLER_LAYER_PROFILE
     hl_capture_us = hl_encode_us = 0;
+    hl_sensor_jpeg_attempted = hl_sensor_jpeg_used = false;
 #endif
 
 #ifdef HALLER_CAMERA_JPEG
+#ifdef HALLER_LAYER_PROFILE
+    hl_sensor_jpeg_attempted = true;
+#endif
     // The diagnostic build tries the OV5640's JPEG engine first. The camera
     // buffer is borrowed only until its luma has been re-encoded into hl_jpeg.
     size_t camera_jpeg_n = 0;
@@ -2614,6 +2620,9 @@ static bool haller_page_start() {
             secure_zero(work, work_n);
             lv_free(work);
         }
+#ifdef HALLER_LAYER_PROFILE
+        hl_sensor_jpeg_used = hl_jpeg_n != 0;
+#endif
     }
     // The page still stays in frame's first slot; the temporary JPEG lives in
     // the spare tail and must not become stale bytes in Haller's search arena.
@@ -3563,7 +3572,9 @@ static void build_page_review() {
             lv_obj_align(jpeg_timing, LV_ALIGN_TOP_MID, 0, BAR + 90);
             list_y += 54;
 #ifdef HALLER_LAYER_PROFILE
-            snprintf(line, sizeof(line), "Capture/encode %u/%u ms",
+            const char *capture_kind = hl_sensor_jpeg_used ? "OV JPEG" :
+                                        hl_sensor_jpeg_attempted ? "Y8 fallback" : "Y8 bands";
+            snprintf(line, sizeof(line), "%s/gray %u/%u ms", capture_kind,
                      (unsigned)((hl_capture_us + 500) / 1000),
                      (unsigned)((hl_encode_us + 500) / 1000));
             lv_obj_t *capture_profile = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
