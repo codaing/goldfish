@@ -556,7 +556,12 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
         return nullptr;
     }
 
-    memset(frame, 0, sizeof(frame));
+    // Keep the grayscale still in the first slot for the legacy-reader fallback.
+    // The JPEG is captured into the spare tail, which is also part of the Haller
+    // search arena once the source JPEG has been re-grayed.
+    uint8_t *jpeg_buf = frame + SLOT;
+    const size_t jpeg_cap = sizeof(frame) - SLOT;
+    memset(jpeg_buf, 0, jpeg_cap);
     ready = -1;
     shown = -1;
     dma_channel_set_irq0_enabled(dma_ch, false);
@@ -568,7 +573,7 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
     channel_config_set_write_increment(&dc, true);
     channel_config_set_transfer_data_size(&dc, DMA_SIZE_8);
     channel_config_set_dreq(&dc, pio_get_dreq(pio, sm, false));
-    dma_channel_configure(dma_ch, &dc, frame, &pio->rxf[sm], sizeof(frame), true);
+    dma_channel_configure(dma_ch, &dc, jpeg_buf, &pio->rxf[sm], jpeg_cap, true);
     pio_sm_set_enabled(pio, sm, true);
     state = CAM_BUSY;
 
@@ -578,18 +583,18 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
     size_t n = 0, scanned = 0, eoi = (size_t)-1;
     uint32_t t0 = millis();
     while (millis() - t0 < 1000) {
-        n = sizeof(frame) - dma_channel_get_trans_count(dma_ch);
+        n = jpeg_cap - dma_channel_get_trans_count(dma_ch);
         if (n > scanned) {
             size_t i = scanned ? scanned - 1 : 0;
             for (; i + 1 < n; i++) {
-                if (frame[i] == 0xff && frame[i + 1] == 0xd9) { eoi = i; break; }
+                if (jpeg_buf[i] == 0xff && jpeg_buf[i + 1] == 0xd9) { eoi = i; break; }
             }
             scanned = n;
         }
         if (eoi != (size_t)-1 || !dma_channel_is_busy(dma_ch)) break;
         tight_loop_contents();
     }
-    n = sizeof(frame) - dma_channel_get_trans_count(dma_ch);
+    n = jpeg_cap - dma_channel_get_trans_count(dma_ch);
     dma_channel_abort(dma_ch);
     dma_channel_acknowledge_irq0(dma_ch);
     pio_sm_set_enabled(pio, sm, false);
@@ -598,16 +603,17 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
 
     size_t soi = (size_t)-1;
     for (size_t i = 0; i + 1 < n && i < 64; i++)
-        if (frame[i] == 0xff && frame[i + 1] == 0xd8) { soi = i; break; }
+        if (jpeg_buf[i] == 0xff && jpeg_buf[i + 1] == 0xd8) { soi = i; break; }
     if (soi == (size_t)-1 || eoi == (size_t)-1 || eoi < soi || eoi + 2 > n) {
+        memset(jpeg_buf, 0, jpeg_cap);
         restore_y8_mode();
         snprintf(cam_err, sizeof(cam_err), "JPEG capture failed");
         return nullptr;
     }
     *size = eoi + 2 - soi;
-    if (soi) memmove(frame, frame + soi, *size);
+    if (soi) memmove(jpeg_buf, jpeg_buf + soi, *size);
     cam_err[0] = 0;
-    return frame;
+    return jpeg_buf;
 #endif
 }
 
