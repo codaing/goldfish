@@ -10,6 +10,13 @@ static struct quirc *q;
 static int qw, qh;
 static int finders;
 
+// Platforms without a hardware JPEG path (including the simulator) keep the
+// existing grayscale-band capture path.
+__attribute__((weak)) const uint8_t *platform_camera_jpeg(size_t *size) {
+    if (size) *size = 0;
+    return nullptr;
+}
+
 bool qrscan_init(int width, int height) {
     if (!q) q = quirc_new();
     if (!q) return false;
