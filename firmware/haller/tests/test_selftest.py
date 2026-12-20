@@ -26,6 +26,14 @@ def expected():
     return (SELFTEST / "expected.txt").read_text().splitlines()
 
 
+def test_sram_annotation_applies_only_to_mac_kernel(build):
+    """The portable -O3 build uses the same noinline/section annotation as the signer."""
+    symbols = subprocess.check_output(["objdump", "-t", str(build / "selftest_host")], text=True)
+    hot = [line for line in symbols.splitlines()
+           if ".time_critical.hw8.wide_2xg" in line and " F " in line]
+    assert len(hot) == 1 and hot[0].split()[-1] == "wide_2xg"
+
+
 def test_board_weights_one_job_and_split(build, weights_dir):
     board = weights_dir / "haller-2-board.bin"
     for split in ([], ["split"]):

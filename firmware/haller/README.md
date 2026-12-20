@@ -38,7 +38,13 @@ and its memory floors; their physical-device speedup still needs measuring. Wher
   without allocating from LVGL. The signer also uses a compact 6-bit JPEG Huffman lookup (no larger work pool),
   compiles the Haller engine at `-O3` with fast math disabled and FP contraction off, and reports estimated
   find/layout, word-reading, fingerprint/code and overlapping JPEG decode times on the review screen. The model,
-  detector dimensions, beam width, verification and memory floors are unchanged. Actual board timing must be measured.
+  detector dimensions, beam width, verification and memory floors are unchanged. After board timing showed
+  finding/layout as the bottleneck (15 s of a 25 s scan), the shared inner `wide_2xg` DSP/MAC routine is now
+  placed in SRAM, leaving all other hot kernels in flash to retain the heap budget. The pinned vendor source is
+  untouched: `include/haller_hot.h` selects its existing annotation, and `heap_check.py` checks the linked SRAM
+  address, a 512-byte kernel limit and 256 bytes of spare heap above the app/core requirements. Native network
+  self-tests use `-O3` and the same section/noinline annotation and must match the original expected hashes.
+  Actual board timing must be measured.
 - **Memory** (measured with the engine's memory counters on my test sets, and in the simulator): Haller needs no
   memory of its own. During a reading it borrows three blocks that Goldfish does not use at that time, and wipes them
   before it gives them back:

@@ -6,19 +6,21 @@
 NATIVE = ../../lib/haller/native/int8
 WEIGHTS ?= ../../.pio/haller/haller-2-board.bin
 OUT ?= build
-CFLAGS = -O2 -ffp-contract=off -std=c99 -Wall -Wextra -DHW8_GROUP=2 -I$(NATIVE)
+CFLAGS = -O3 -fno-fast-math -ffp-contract=off -std=c99 -Wall -Wextra -DHW8_GROUP=2 -I$(NATIVE)
+# Match the signer's selected noinline section annotation in native hash tests.
+HOT = -DHALLER_TEST_SRAM -include ../../include/haller_hot.h
 # code generation of the RP2350 build: Cortex-M33 with the DSP and single-precision FPU extensions, float ABI softfp
 ARCH = -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16
 
 host: $(OUT)/selftest_host
-$(OUT)/selftest_host: host.c selftest.c selftest.h $(NATIVE)/hw8.c $(NATIVE)/hw8.h
+$(OUT)/selftest_host: host.c selftest.c selftest.h $(NATIVE)/hw8.c $(NATIVE)/hw8.h ../../include/haller_hot.h
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ host.c selftest.c $(NATIVE)/hw8.c
+	$(CC) $(CFLAGS) $(HOT) -o $@ host.c selftest.c $(NATIVE)/hw8.c
 
 engine: $(OUT)/hw8_selftest
-$(OUT)/hw8_selftest: $(NATIVE)/hw8.c $(NATIVE)/hw8_selftest.c $(NATIVE)/hw8.h
+$(OUT)/hw8_selftest: $(NATIVE)/hw8.c $(NATIVE)/hw8_selftest.c $(NATIVE)/hw8.h ../../include/haller_hot.h
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ $(NATIVE)/hw8.c $(NATIVE)/hw8_selftest.c
+	$(CC) $(CFLAGS) $(HOT) -o $@ $(NATIVE)/hw8.c $(NATIVE)/hw8_selftest.c
 
 m33: $(OUT)/selftest_m33.elf
 $(OUT)/selftest_m33.elf: m33_main.c selftest.c selftest.h ../../src/haller_selftest/weights.S $(NATIVE)/hw8.c $(NATIVE)/hw8.h \

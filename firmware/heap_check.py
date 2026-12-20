@@ -35,8 +35,23 @@ def check(target, source, env):
     need = budget("APP_HEAP_BYTES") + budget("CORE_HEAP_BYTES")
     print("Heap: %d bytes (app %d + core %d needed, %d to spare)"
           % (heap, budget("APP_HEAP_BYTES"), budget("CORE_HEAP_BYTES"), heap - need))
-    if heap < need:
-        print("Error: static data leaves %d bytes of heap, %d short of include/heap_budget.h" % (heap, need - heap))
+    # Verify the targeted kernel really linked into the SRAM startup-copy
+    # section. On the 3.5-inch board the entire spare heap was < 1 KiB
+    # before this change, so cap the kernel and preserve a little headroom.
+    kernels = []
+    for line in subprocess.check_output([nm, "-S", elf], text=True).splitlines():
+        parts = line.split()
+        if len(parts) == 4 and (parts[3] == "wide_2xg" or parts[3].startswith("wide_2xg.")):
+            kernels.append((int(parts[0], 16), int(parts[1], 16), parts[3]))
+    hot_ok = len(kernels) == 1 and all(0x20000000 <= addr and addr + size <= 0x20082000
+                                     and 0 < size <= 512 for addr, size, _ in kernels)
+    for addr, size, name in kernels:
+        print("Haller MAC kernel %s: %d bytes at 0x%08x" % (name, size, addr))
+    if not hot_ok:
+        print("Error: Haller MAC kernel must be placed in SRAM and fit in 512 bytes")
+    if heap < need + 256:
+        print("Error: static data leaves %d bytes of heap; need %d plus 256 bytes margin" % (heap, need))
+    if not hot_ok or heap < need + 256:
         # no image to flash by hand from the BOOT drive (the next build links again)
         for ext in ("uf2", "bin", "elf"):
             path = env.subst("$BUILD_DIR/${PROGNAME}.") + ext
