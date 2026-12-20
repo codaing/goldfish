@@ -2394,6 +2394,8 @@ static char hl_fp_text[9];
 static int hl_count;
 static int16_t hl_words[HALLER_MAX_WORDS];   // the words read, for "Verified" while the list is unchanged
 static uint32_t hl_doubtful;   // bit k: Haller was not sure of word k (shown amber until changed)
+static uint32_t hl_read_ms;
+static unsigned hl_band_rows;
 static lv_obj_t *hl_bar, *hl_stage, *hl_detail;
 // The picture the reading takes: the camera's JPEG re-encoded as a gray JPEG
 // with a restart marker per row of blocks (src/haller/jpeg_regray.c), in the
@@ -2420,6 +2422,7 @@ static void haller_flow_wipe() {
     hl_fp = HALLER_LINE_ABSENT;
     hl_count = 0;
     hl_doubtful = 0;
+    hl_read_ms = hl_band_rows = 0;
     secure_zero(hl_fp_text, sizeof(hl_fp_text));
     secure_zero(hl_words, sizeof(hl_words));
     hl_bar = hl_stage = hl_detail = nullptr;
@@ -2460,7 +2463,12 @@ static const char *haller_stage_text(haller_stage s) {
 // stage): the bar and the stage, drawn at once (the reading holds the timer).
 static void haller_progress_cb(const haller_progress *p, void *) {
     hl_last_stage = haller_stage_text(p->stage);
-    if (!hl_bar) return;
+    if (!hl_bar) {
+        // The board writes a small bar directly to the LCD. This never
+        // allocates from LVGL while its pool is borrowed by the recognizer.
+        platform_haller_wait_progress((unsigned)(p->fraction * 100));
+        return;
+    }
     lv_bar_set_value(hl_bar, int(p->fraction * 100), LV_ANIM_OFF);
     lv_label_set_text(hl_stage, haller_stage_text(p->stage));
     if (p->stage == HALLER_STAGE_WORDS && p->word >= 0) lv_label_set_text_fmt(hl_detail, "Word %d", p->word + 1);
@@ -2577,6 +2585,8 @@ static void haller_page_tick() {
     qrscan_free();
     word_reader_free();
     hl_last_stage = nullptr;
+    const uint32_t read_started = lv_tick_get();
+    hl_read_ms = hl_band_rows = 0;
     // Reserve the largest block first. If the general heap cannot give us
     // one contiguous 75 KiB block, switch pools: the three much smaller
     // JPEG/result allocations go to the general heap, and the scratch block
@@ -2592,17 +2602,12 @@ static void haller_page_tick() {
     auto alloc_aux = [ui_scratch](size_t n) -> void * { return ui_scratch ? malloc(n) : lv_malloc(n); };
     auto free_aux = [ui_scratch](void *p) { if (ui_scratch) free(p); else lv_free(p); };
 
-    // With the fallback, 16 rows are sufficient for the row source, and
-    // reduce pressure on the fragmented general heap.
-    constexpr int min_band_rows = 16;
     HallerPicture pic = {};
     jpeg_rows *jr = hl_jpeg_n ? (jpeg_rows *)alloc_aux(sizeof(jpeg_rows)) : nullptr;
     if (jr && jpeg_rows_open(jr, hl_jpeg, hl_jpeg_n) == 0) {
         pic.rows = jpeg_rows_read;
         pic.rows_user = jr;
         pic.w = jr->width, pic.h = jr->height;
-        pic.band.n = (size_t)(ui_scratch ? min_band_rows : HALLER_BAND_ROWS) * pic.w;
-        pic.band.p = (uint8_t *)alloc_aux(pic.band.n);
     } // haller_page_start only enters this step after the band JPEG was created.
     // The model/context and the memo share the idle preview buffer. Reserve
     // the aligned tail for the small unpacked model + context, preserving
@@ -2615,6 +2620,31 @@ static void haller_page_tick() {
     haller_result *r = (haller_result *)alloc_aux(sizeof(haller_result));
     uint8_t *memo = preview_buf;
     if (r) memset(r, 0, sizeof(*r));
+    if (pic.rows) {
+        if (ui_scratch && r) {
+            // The scratch block is in LVGL, so use otherwise idle C heap for
+            // a much bigger row cache. Hold 16 KiB aside until selection is
+            // done for libwally/fingerprint work, then return it. The old
+            // 16-row path remains available even if the heap is fragmented.
+            void *volatile reserve = nullptr;
+#ifdef SIM_X11
+            if (!getenv("SIM_HALLER_MIN_BAND"))
+#endif
+                reserve = malloc(16 * 1024);
+            if (reserve) {
+                for (int rows = 96; rows >= 32 && !pic.band.p; rows -= 16) {
+                    pic.band.n = (size_t)rows * pic.w;
+                    pic.band.p = (uint8_t *)alloc_aux(pic.band.n);
+                }
+                free(reserve);
+            }
+        }
+        if (!pic.band.p) {
+            pic.band.n = (size_t)(ui_scratch ? 16 : HALLER_BAND_ROWS) * pic.w;
+            pic.band.p = (uint8_t *)alloc_aux(pic.band.n);
+        }
+        if (pic.band.p) hl_band_rows = (unsigned)(pic.band.n / (size_t)pic.w);
+    }
     if (ui_scratch && pic.rows && pic.band.p && r && small) {
         // Reclaim the progress widgets and draw one static message before
         // borrowing the large LVGL block. No LVGL operations while Haller
@@ -2627,6 +2657,7 @@ static void haller_page_tick() {
         lv_obj_set_width(wait, CW);
         lv_obj_center(wait);
         lv_refr_now(nullptr);
+        platform_haller_wait_progress(0);
         scratch_raw = lv_malloc(scratch_n);
     }
     HallerUse use = {};
@@ -2655,11 +2686,11 @@ static void haller_page_tick() {
         uint32_t hash = 2166136261u;
         for (size_t j = 0; r && j < sizeof(*r); j++) hash = (hash ^ ((const uint8_t *)r)[j]) * 16777619u;
         fprintf(stderr, "haller: error %d status %d words %d fingerprint %d '%s' code %d result %08x memo %zu/%zu "
-                "scratch %zu/%zu search %zu/%zu model/context %zu\n",
+                "scratch %zu/%zu search %zu/%zu model/context %zu parallel jobs %u\n",
                 err, err == HALLER_OK ? (int)r->status : -1, err == HALLER_OK ? r->count : 0,
                 err == HALLER_OK ? (int)r->fingerprint : -1, err == HALLER_OK ? r->fingerprint_text : "",
                 err == HALLER_OK ? (int)r->check_code : -1, hash, use.memo, use.memo_n, use.scratch, use.scratch_n,
-                use.search, use.search_n, small_n);
+                use.search, use.search_n, small_n, use.parallel_jobs);
         fprintf(stderr, "haller: picture %s %dx%d jpeg %zu q%d band %zu rows decoded %ld; scratch %s; LVGL pool free %zu, largest %zu\n",
                 pic.rows ? "jpeg" : "whole", pic.w, pic.h, pic.rows ? hl_jpeg_n : (size_t)0, hl_jpeg_q, pic.band.n,
                 jr ? jr->decoded_rows : 0L, ui_scratch ? "UI" : "heap",
@@ -2746,6 +2777,7 @@ static void haller_page_tick() {
     if (jr) { secure_zero(jr, sizeof(*jr)); free_aux(jr); }
     ur_decoder_reset(&ur_dec);   // the JPEG
     hl_jpeg_n = 0;
+    hl_read_ms = lv_tick_get() - read_started;
     if (msg) haller_fail(msg, sub);
     else ui_goto(UI_PAGE_REVIEW);
 }
@@ -3333,6 +3365,16 @@ static void build_page_review() {
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         lv_obj_align(l, LV_ALIGN_TOP_MID, 0, BAR + 34);
         list_y += 20;
+        if (hl_read_ms >= 1000) {
+            // Elapsed time and cache size, so the board's performance is
+            // visible without exposing any words or connecting USB.
+            snprintf(line, sizeof(line), "Read in %u s \xC2\xB7 %u-row cache",
+                     (unsigned)((hl_read_ms + 500) / 1000), hl_band_rows);
+            lv_obj_t *perf = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
+            lv_obj_set_width(perf, CW);
+            lv_obj_align(perf, LV_ALIGN_TOP_MID, 0, BAR + 54);
+            list_y += 18;
+        }
     }
 #endif
 

@@ -13,7 +13,9 @@ BIP39 checksum validation and seed construction; every recognized word still goe
 
 ## Status
 
-Not yet run on a real board. Where each statement comes from:
+The 3.5-inch signer has now recognized a physical handwritten backup completely, with the UI-scratch fallback.
+The first successful reading took over three minutes. The following performance changes preserve the recognizer
+and its memory floors; their physical-device speedup still needs measuring. Where each statement comes from:
 
 - **Same bits on the computer and on a Cortex-M33** (tested here, `haller/selftest/`): the 8-bit detector and
   reader give the same output bits on a computer and on an emulated Cortex-M33 (QEMU, machine `mps2-an505`, with the
@@ -27,8 +29,13 @@ Not yet run on a real board. Where each statement comes from:
   engine, and no wrong seed was ever marked "Verified" (Verified: the words agree with the fingerprint or the Word
   Check Code written on the page). The evaluation of the full Haller-2 engine is published with the
   [haller-2 release](https://github.com/haller-project/haller/releases/tag/haller-2) (`EVALUATION.md`).
-- **Time to read a page**: an estimate from the emulator (instruction counts and the cycle costs of the
-  Cortex-M33): about 11 to 15 s for a 24-word page on both cores at 150 MHz. Not measured on the board.
+- **Time to read a page**: an estimate from the emulator (instruction counts and cycle costs of the Cortex-M33):
+  about 11 to 15 s for a 24-word page on both cores at 150 MHz, not a hardware measurement. The whole-page
+  adapter previously did not register the second-core worker unless the legacy reader had been opened first.
+  It now explicitly splits detector and reader work on every scan, and the fallback selects the largest
+  JPEG band up to 96 rows while reserving 16 KiB of general heap for other work. The review screen shows
+  actual elapsed time and the chosen row cache. The fallback's progress bar is written directly to the LCD
+  without allocating from LVGL.
 - **Memory** (measured with the engine's memory counters on my test sets, and in the simulator): Haller needs no
   memory of its own. During a reading it borrows three blocks that Goldfish does not use at that time, and wipes them
   before it gives them back:
@@ -42,10 +49,10 @@ Not yet run on a real board. Where each statement comes from:
     At the end of a reading, once what it found is no longer needed, the frame also holds the analysis of the words
     read (about 74 KB for 24 words);
   - one contiguous block for the work of one step (75,008 bytes); the general heap is tried first.
-    If it cannot satisfy this request on real hardware, the JPEG decoder, row cache (16 instead of 32 rows),
-    and result are allocated from its available smaller blocks instead. A minimal static reading message
-    replaces the live progress UI so LVGL can lend the large scratch block, with no screen changes while it
-    is held. The entire scratch block is wiped and returned before showing results. Both memory paths run
+    If it cannot satisfy this request on real hardware, the JPEG decoder, adaptive row cache (up to 96 rows,
+    never below 16), and result are allocated from its available smaller blocks instead. A minimal static
+    reading message replaces the live LVGL progress UI so LVGL can lend the large scratch block; direct
+    LCD progress uses no UI allocations while it is held. The entire scratch block is wiped and returned before showing results. Both memory paths run
     the same recognizer and preserve the same search arena. The LVGL pool on Haller signers is 103 KiB:
     the original 96 KiB left only 72,976 contiguous bytes in the forced-fallback simulator test, despite
     84,664 bytes being free. The larger pool is funded by the synchronous display-buffer savings, not
@@ -58,7 +65,8 @@ Not yet run on a real board. Where each statement comes from:
     context allocation is made from the LVGL pool.
 
 - **The picture**: the engine never holds the whole 480 x 360 picture (172,800 bytes). It asks for rows
-  as it needs them, 16 at a time, and keeps the last ones in a band of 32 rows (15,360 bytes). On this branch the
+  as it needs them, 16 at a time, and keeps the last ones in a band of 32 rows (15,360 bytes), or up to 96 rows
+  when the fallback can borrow extra idle C heap. On this branch the
   existing grayscale camera driver supplies the 480 x 360 view in 32-row bands. Those bands are encoded directly
   by `src/haller/jpeg_gray.c` into a grayscale JPEG of quality 90, with a restart marker after each row of 8 x 8
   blocks; quality 80 is retried if the JPEG does not fit in the idle UR decoder buffer (41,884 bytes). The JPEG

@@ -34,6 +34,7 @@ struct HallerUse {
     size_t memo, scratch, search;      // used
     size_t memo_n, scratch_n, search_n;   // given
     const char *memory_step;             // allocation/initialization/reading phase on HALLER_ERR_MEMORY
+    unsigned parallel_jobs;             // split detector/reader jobs dispatched (no picture or seed data)
 };
 
 size_t haller_small_bytes();
@@ -62,6 +63,8 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
 // Platform hook: the reading's progress, after the screen is drawn (the simulator's SIM_SHOTS takes a screenshot);
 // a weak no-op elsewhere.
 void platform_haller_progress(const haller_progress *p);
+// Allocation-free display progress while LVGL's heap is loaned to Haller.
+void platform_haller_wait_progress(unsigned percent);
 
 // The picture of word k of r, rectified, ow x oh gray bytes. From a source, the rows around the word are decoded into
 // work first (as many as it holds: the word is cut to them, the rest filled with the paper's gray); work is wiped.

@@ -4,6 +4,9 @@
 #include "hardware/pwm.h"
 #include "board_pins.h"
 #include "../app/ui.h"
+#ifdef HALLER_READER
+#include "../haller/haller_glue.h"
+#endif
 
 // ST7789 (2-inch) and ST7796 (3.5-inch) share this Waveshare init sequence.
 static const uint8_t INIT_SEQ[] = {
@@ -80,6 +83,43 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *a, uint8_t *px) {
     data(px, n * 2);
     lv_display_flush_ready(disp);
 }
+
+#ifdef HALLER_READER
+// When Haller borrows LVGL's pool, show progress directly on the panel
+// beneath the static "Reading words..." message. No LVGL calls, no heap,
+// and only paint the newly completed portion. Called on core 0 between jobs.
+static void fill_progress_rect(int x, int y, int width, int height, uint16_t color) {
+    if (width <= 0) return;
+    uint8_t pixels[64];
+    for (unsigned i = 0; i < sizeof(pixels); i += 2) {
+        pixels[i] = uint8_t(color >> 8);
+        pixels[i + 1] = uint8_t(color);
+    }
+    set_window(x, y, x + width - 1, y + height - 1);
+    gpio_put(PIN_LCD_DC, 1);
+    cs(true);
+    size_t n = (size_t)width * height * 2;
+    while (n) {
+        size_t count = n < sizeof(pixels) ? n : sizeof(pixels);
+        spi_write_blocking(spi0, pixels, count);
+        n -= count;
+    }
+    cs(false);
+}
+
+void platform_haller_wait_progress(unsigned percent) {
+    constexpr int x = 24, y = LCD_H / 2 + 38, w = LCD_W - 2 * x, h = 6;
+    static unsigned previous = 0;
+    if (percent > 100) percent = 100;
+    if (!percent || percent < previous) {
+        fill_progress_rect(x, y, w, h, 0x4208);   // track
+        previous = 0;
+    }
+    const int from = w * previous / 100, to = w * percent / 100;
+    if (to > from) fill_progress_rect(x + from, y, to - from, h, 0x4E6B);
+    previous = percent;
+}
+#endif
 
 // flush_cb is synchronous: it calls spi_write_blocking and signals ready
 // before returning, so double buffering cannot overlap rendering and I/O.

@@ -4,6 +4,7 @@ The regular simulator remains the small/legacy fallback used by the browser.
 This target exercises the same Haller page path as the RP2350 boards, including
 the 2x camera-band capture and restartable grayscale JPEG.
 """
+import re
 import shutil
 import subprocess
 
@@ -49,20 +50,37 @@ def test_haller_reads_the_demo_page(hdev):
     assert "Not verified: check each word" in text, text
 
 
-def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch):
-    """Exercise the hardware fallback when the general heap can't lend a 75 KiB block."""
+def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch, capfd):
+    """The adaptive cache and minimum-memory path read the same page identically."""
     monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
-    d = Device(tmp_path, env={"SIM_HALLER_UI_SCRATCH": "1"})
-    try:
-        d.tap("Scan")
-        d.show_page(SAMPLES / "handwritten_page_demo.png")
-        d.wait_for(lambda: d.screen == "PAGE_REVIEW", ms=30000,
-                   what="Haller to read the demo page using UI scratch")
-        text = d.text()
-        assert "All 12 read" in text, text
-        assert "Not verified: check each word" in text, text
-    finally:
-        d.close()
+    reports = []
+    for min_band in (True, False):
+        env = {"SIM_HALLER_UI_SCRATCH": "1"}
+        if min_band:
+            env["SIM_HALLER_MIN_BAND"] = "1"
+        d = Device(tmp_path, env=env)
+        try:
+            d.tap("Scan")
+            d.show_page(SAMPLES / "handwritten_page_demo.png")
+            d.wait_for(lambda: d.screen == "PAGE_REVIEW", ms=30000,
+                       what="Haller to read the demo page using UI scratch")
+            text = d.text()
+            assert "All 12 read" in text, text
+            assert "Not verified: check each word" in text, text
+        finally:
+            d.close()
+        log = capfd.readouterr().err
+        result = re.search(r"result ([0-9a-f]+).*parallel jobs (\d+)", log)
+        cache = re.search(r"band (\d+) rows decoded (\d+); scratch UI", log)
+        assert result and cache, log
+        assert int(result.group(2)) > 0, log
+        reports.append((result.group(1), int(cache.group(1)), int(cache.group(2))))
+    minimum, adaptive = reports
+    assert minimum[0] == adaptive[0], reports  # no change to the recognition result
+    assert minimum[1] == 16 * 480 and adaptive[1] > minimum[1], reports
+    assert adaptive[2] < minimum[2], reports
+    with capfd.disabled():
+        print("JPEG rows decoded (minimum vs adaptive cache):", minimum[2], adaptive[2])
 
 
 def test_haller_rejects_repeated_strokes(hdev, tmp_path):

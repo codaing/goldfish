@@ -10,13 +10,25 @@
 #include <wally_core.h>
 extern "C" {
 #include "int8/hw8_bench.h"
+#include "int8/hw8.h"
 // the weights, in flash, read in place (weights.S): the engine's blob, and its 8-bit networks for this build
 extern const uint8_t haller_model_blob[], haller_model_blob_end[];
 extern const uint8_t haller_int8_blob[], haller_int8_blob_end[];
 }
 #include "../app/seedqr.h"   // secure_zero
+#include "../app/word_reader.h"   // platform_parallel (board's second-core worker)
 
 __attribute__((weak)) void platform_haller_progress(const haller_progress *) {}
+__attribute__((weak)) void platform_haller_wait_progress(unsigned) {}
+
+// The whole-page reader does not initialize the legacy word reader (which
+// also registers a parallel callback). Register our own equivalent hook on
+// every reading so the detector and reader use both cores from the first scan.
+static unsigned split_jobs;
+static void haller_parallel(void *, void (*job)(void *), void *a, void *b) {
+    ++split_jobs;
+    platform_parallel(job, a, b);
+}
 
 static size_t up16(size_t n) { return (n + 15) & ~(size_t)15; }
 
@@ -73,6 +85,8 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
         if (hw8_bench_open(haller_int8_blob, (size_t)(haller_int8_blob_end - haller_int8_blob))) return HALLER_ERR_MODEL;
         int8_open = true;
     }
+    split_jobs = 0;
+    hw8_set_parallel(haller_parallel, nullptr);
     memo = aligned(memo);
     search = aligned(search);
     scratch = aligned(scratch);
@@ -112,6 +126,7 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
         haller_wipe(ctx);
     }
     use->memo_n = memo.n, use->scratch_n = scratch.n, use->search_n = search.n;
+    use->parallel_jobs = split_jobs;
     secure_zero(scratch.p, scratch.n);   // all of it, also what haller_wipe did not mark
     secure_zero(memo.p, memo.n);
     secure_zero(search.p, search.n);
