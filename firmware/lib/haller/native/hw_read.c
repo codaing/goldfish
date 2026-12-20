@@ -416,17 +416,14 @@ int hw_line_outputs(hw_ctx *ctx, const uint8_t *pixels, int w, int h, int scores
     if (scores && !m->scores) {
         float *sc = hw_take(&ctx->arena, (size_t)ctx->e->words * sizeof(float));
         if (!sc) {
-            /* memory exhausted: the memo emptied, the crop computed again with its scores (without its pixels kept
-               if it does not fit otherwise) */
-            for (int copy = 1; copy >= 0 && !sc; copy--) {
-                hw_ctx_clear(ctx);
-                if (new_memo(ctx, pixels, w, h, hash, copy, &m))
-                    continue;
-                *out = m;
-                if (!m->ink_width)
-                    return 0;
-                sc = hw_take(&ctx->arena, (size_t)ctx->e->words * sizeof(float));
-            }
+            /* The score array is essential, so clear the cache and recompute this crop; pixel copies remain optional. */
+            hw_ctx_clear(ctx);
+            if (new_memo(ctx, pixels, w, h, hash, &m))
+                return -1;
+            *out = m;
+            if (!m->ink_width)
+                return 0;
+            sc = hw_take(&ctx->arena, (size_t)ctx->e->words * sizeof(float));
             if (!sc)
                 return -1;
         }
