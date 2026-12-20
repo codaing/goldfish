@@ -28,11 +28,12 @@ env.Append(CPPDEFINES=[("HW8_WEIGHTS_FILE", '\\"%s\\"' % board)])  # noqa: F821
 env.Append(CPPDEFINES=[("HALLER_MODEL_FILE", '\\"%s\\"' % (out / "haller-2.bin"))])  # noqa: F821
 pioenv = env.subst("$PIOENV")  # noqa: F821
 if pioenv == "rp2350_touch_lcd_2":
-    # The 2-inch target has enough static RAM for all benchmark hot kernels.
+    # The 2-inch target has enough static RAM for the benchmark's hot kernels.
+    # The 3.5-inch target keeps that RAM for its larger Haller work budget.
     env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
 elif pioenv == "rp2350_touch_lcd_3_5_profile":
-    # The 3.5-inch target has less spare static RAM. Place only the detector's
-    # multiply-accumulate path and its callers in SRAM for a measured trial.
-    env.Append(CCFLAGS=["'-DHW8_HOT_INNER=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
+    # Profile a larger XIP weight block against the default 8 KiB block;
+    # arithmetic and recognition results are unchanged.
+    env.Append(CCFLAGS=["-DHW8_WEIGHT_BLOCK=12288"])  # noqa: F821
 elif pioenv == "haller_selftest":
     env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
