@@ -161,3 +161,5 @@ int hw8_reader_logits(const hw8_reader *rdr, const uint8_t *strip, int width, vo
 int hw8_reader_logits_pair(const hw8_reader *rdr, const uint8_t *strip0, int width0, void *work0, size_t work_size0,
                            float *out0, const uint8_t *strip1, int width1, void *work1, size_t work_size1,
                            float *out1, int *frames1);
+
+#endif

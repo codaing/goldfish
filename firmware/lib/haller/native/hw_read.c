@@ -492,7 +492,7 @@ int hw_line_outputs(hw_ctx *ctx, const uint8_t *pixels, int w, int h, int scores
 int hw_line_outputs_pair(hw_ctx *ctx, const uint8_t *pixels0, int w0, int h0, const uint8_t *pixels1, int w1, int h1,
                          hw_line_memo **out0, hw_line_memo **out1)
 {
-    if (w0 <= 0 || h0 <= 0 || !pixels0 || w1 <= 0 || h1 <= 0 || !pixels1 || !ctx->memo)
+    if (w0 <= 0 || h0 <= 0 || !pixels0 || w1 <= 0 || h1 <= 0 || !pixels1 || !out0 || !out1 || !ctx->memo)
         return -1;
 #if defined(HW_DETECTOR_ORIENT) && defined(HW8_BENCH) && defined(HW8_IN_PLACE)
     if (ctx->memo_bare || ctx->memos + 2 > HW_LINE_MEMOS)
