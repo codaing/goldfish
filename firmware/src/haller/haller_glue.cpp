@@ -173,6 +173,9 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
             reader_stage_runs[0], reader_stage_runs[1], reader_stage_runs[2], reader_stage_runs[3],
             reader_stage_runs[4], reader_stage_runs[5], reader_stage_runs[6], reader_stage_runs[7],
             reader_stage_runs[8], reader_stage_runs[9]);
+    if (err == HALLER_OK && r)
+        fprintf(stderr, "haller: result status %d confidence %d checksum %d count %d\n",
+                (int)r->status, (int)r->confidence, r->checksum_valid, r->count);
 #endif
     secure_zero(scratch.p, scratch.n);   // all of it, also what haller_wipe did not mark
     secure_zero(memo.p, memo.n);

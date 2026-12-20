@@ -5,6 +5,7 @@
 #include "hw_read.h"
 #ifdef SIM_X11
 #include <stdlib.h>
+#include <string.h>
 #endif
 
 /* ---------- the analysis of a seed ---------- */
@@ -572,15 +573,27 @@ static int read_layout(hw_ctx *ctx, const hw_layout *l, double min_seed_probabil
             reread_done[k] = 1;
             stage_word(ctx, "reread", i + 1, rereads);
             hw_word_reading best, other;
-            int have = 0;
-            double best_tp = 0;
+            int have = 0, selected_support = 0;
+#ifdef SIM_X11
+            const char *variant_policy = getenv("SIM_HALLER_REREAD_VARIANT");
+            selected_support = variant_policy && !strcmp(variant_policy, "selected");
+#endif
+            const int32_t selected = reading.analysis.mnemonic
+                                         ? reading.analysis.mnemonic[position[k]]
+                                         : words[k].word[0];
+            double best_priority = -1.0, best_tp = 0;
             for (int v = 1; v < l->variants; v++) {
                 double ev;
                 if (read_word(ctx, l, k, v, penalty, &other, &ev))
                     return HW_FAIL;
                 const double t = top_probability(ctx, &other);
-                if (!have || t > best_tp)
-                    best = other, best_tp = t, have = 1;
+                double priority = t;
+                if (selected_support) {
+                    const int at = find_word(other.word, other.n, selected);
+                    priority = at < 0 ? 0.0 : t * hw_exp(other.score[at] - other.score[0]);
+                }
+                if (!have || priority > best_priority || (priority == best_priority && t > best_tp))
+                    best = other, best_priority = priority, best_tp = t, have = 1;
             }
             if (ctx->step)
                 ctx->step(ctx->user, s->reread_cost);
