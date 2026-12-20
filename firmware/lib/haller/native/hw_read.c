@@ -288,14 +288,15 @@ hw_line_memo *hw_memo_find(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uin
     const size_t n = (size_t)w * (size_t)h;
     for (int i = 0; i < ctx->memos; i++) {
         hw_line_memo *m = &ctx->memo[i];
-        if (m->pixels && m->hash == hash && m->w == w && m->h == h && !memcmp(m->pixels, pixels, n))
+        if (m->hash == hash && m->w == w && m->h == h
+            && (!m->pixels || !memcmp(m->pixels, pixels, n)))
             return m;
     }
     return NULL;
 }
 
-/* a new entry of the memo for the crop; copy 0: the pixels are not copied and the entry is never found again (an
-   entry too large for the empty memo: read without being kept, its outputs valid as those of any entry) */
+/* a new entry of the memo for the crop; copy 0: pixels are not copied, but the entry remains findable by its
+   64-bit crop hash and dimensions (an entry too large for the empty memo can still serve later reads of that crop) */
 static int new_memo(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t hash, int copy, hw_line_memo **out)
 {
     const hw_engine *e = ctx->e;

@@ -859,8 +859,8 @@ int hw_det_code_link(hw_ctx *ctx, hw_maps *m);
 /* hw_card_of on the cards of the detection */
 int hw_det_card_of(const hw_det *d, double x, double y, double shrink);
 
-/* The memo of the crops: the key of a crop (FNV-1a of its size and pixels), its entry if read already, else NULL.
-   Also used by the fuzzing targets (tools/hw_inject.c). */
+/* The memo of the crops: the key of a crop (FNV-1a of its size and pixels). Entries with pixels are checked by
+   memcmp; entries without a pixel copy are matched by the 64-bit hash and dimensions. Also used by fuzzing targets. */
 uint64_t hw_crop_hash(const uint8_t *p, int w, int h);
 hw_line_memo *hw_memo_find(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t hash);
 
