@@ -250,6 +250,61 @@ def test_haller_memo_and_rereads_on_handwritten_24word_page(tmp_path, monkeypatc
                   f"reader {report['reader_runs']} runs/{report['reader_columns']} columns; "
                   f"rereads {report['stages'][7]}; stages {report['stages']}")
 
+def test_haller_row_band_comparison_on_handwritten_24word_page(tmp_path, monkeypatch, capfd):
+    """Check whether 32 JPEG rows retain the 96-row speedup on the reread-heavy page."""
+    monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
+    order = (16, 32, 96, 96, 32, 16)
+    reports = {rows: [] for rows in (16, 32, 96)}
+    for rows in order:
+        env = {
+            "SIM_HALLER_UI_SCRATCH": "1",
+            "SIM_HALLER_BAND_ROWS": str(rows),
+        }
+        d = Device(tmp_path, env=env)
+        try:
+            d.tap("Scan")
+            d.show_page(SAMPLES / "handwritten_page.png")
+            d.wait_for(lambda: d.screen == "PAGE_REVIEW", ms=60000,
+                       what=f"Haller to read 24-word page with {rows}-row JPEG cache")
+            assert d.text(), "Haller reached review without rendering recognized words"
+        finally:
+            d.close()
+        log = capfd.readouterr().err
+        result = re.search(r"result ([0-9a-f]+) read (\d+) memo (\d+)/(\d+).*parallel jobs (\d+) reader runs (\d+) columns (\d+)", log)
+        cache = re.search(r"band (\d+) rows decoded (\d+); scratch UI", log)
+        picture = re.search(r"picture jpeg (\d+)x(\d+) jpeg", log)
+        stages = re.search(r"reader stages load/find/closer/lines/numbers/order/words/reread/fingerprint/code "
+                           r"(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)", log)
+        assert result and cache and picture and stages, log
+        assert "JPEG preserved 1" in log, log
+        width = int(picture.group(1))
+        report = {
+            "hash": result.group(1),
+            "read_ms": int(result.group(2)),
+            "band_bytes": int(cache.group(1)),
+            "rows_decoded": int(cache.group(2)),
+            "reader_runs": int(result.group(6)),
+            "reader_columns": int(result.group(7)),
+            "rereads": int(stages.group(8)),
+        }
+        assert report["band_bytes"] == rows * width, (rows, report, log)
+        assert report["rereads"] == 16, (rows, report, log)
+        reports[rows].append(report)
+
+    all_reports = [r for samples in reports.values() for r in samples]
+    assert len({r["hash"] for r in all_reports}) == 1, all_reports
+    assert len({(r["reader_runs"], r["reader_columns"], r["rereads"]) for r in all_reports}) == 1, all_reports
+    assert statistics.median(r["rows_decoded"] for r in reports[32]) < statistics.median(
+        r["rows_decoded"] for r in reports[16]
+    ), reports
+    with capfd.disabled():
+        for rows, samples in reports.items():
+            times = [r["read_ms"] for r in samples]
+            print(f"24-word row cache {rows}: read ms median/range {statistics.median(times):.0f}/"
+                  f"{min(times)}-{max(times)}; decoded rows median "
+                  f"{statistics.median(r['rows_decoded'] for r in samples):.0f}; "
+                  f"band {samples[0]['band_bytes']} bytes")
+
 def test_haller_reread_budget_sweep_on_handwritten_24word_page(tmp_path, monkeypatch, capfd):
     """Compare reread budgets with the production default of eight per layout."""
     monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
