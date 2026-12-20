@@ -74,11 +74,14 @@ def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch, capfd):
         log = capfd.readouterr().err
         result = re.search(r"result ([0-9a-f]+) memo (\d+)/(\d+).*parallel jobs (\d+) reader runs (\d+) columns (\d+)", log)
         cache = re.search(r"band (\d+) rows decoded (\d+); scratch UI", log)
-        assert result and cache, log
+        stages = re.search(r"reader stages load/find/closer/lines/numbers/order/words/reread/fingerprint/code "
+                           r"(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)", log)
+        assert result and cache and stages, log
         assert "JPEG preserved 1" in log, log
         assert int(result.group(4)) > 0 and int(result.group(5)) > 0, log
         reports.append((result.group(1), int(cache.group(1)), int(cache.group(2)),
-                        int(result.group(3)), int(result.group(5)), int(result.group(6))))
+                        int(result.group(3)), int(result.group(5)), int(result.group(6)),
+                        tuple(int(stages.group(i)) for i in range(1, 11))))
     minimum, adaptive, baseline = reports
     assert minimum[0] == adaptive[0] == baseline[0], reports  # identical whole recognition result
     assert minimum[1] == 16 * 480 and adaptive[1] > minimum[1], reports
@@ -94,6 +97,7 @@ def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch, capfd):
         print("Neural memo bytes (preview vs expanded):", baseline[3], adaptive[3])
         print("Actual reader runs (preview vs expanded):", baseline[4], adaptive[4])
         print("Reader columns (preview vs expanded):", baseline[5], adaptive[5])
+        print("Reader calls by stage (min, adaptive, preview):", minimum[6], adaptive[6], baseline[6])
 
 
 def test_haller_rejects_repeated_strokes(hdev, tmp_path):
