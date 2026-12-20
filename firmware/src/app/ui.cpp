@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #ifdef SIM_X11
 #include <chrono>
+#elif defined(HALLER_LAYER_PROFILE)
+#include <pico/time.h>
 #endif
 #include <wally_core.h>
 #include <src/libs/qrcode/qrcodegen.h>
@@ -2414,6 +2416,7 @@ static unsigned hl_band_rows, hl_memo_kib;
 // Aggregate timings only: no words, fingerprints or image data are logged on the board.
 static uint32_t hl_phase_ms[3], hl_phase_tick, hl_jpeg_ms;
 #ifdef HALLER_LAYER_PROFILE
+static uint32_t hl_capture_us, hl_encode_us;
 static uint32_t hl_detector_us[2][15];
 #endif
 static uint32_t haller_now_ms() {
@@ -2424,6 +2427,16 @@ static uint32_t haller_now_ms() {
     return lv_tick_get();
 #endif
 }
+#ifdef HALLER_LAYER_PROFILE
+static uint32_t haller_now_us() {
+#ifdef SIM_X11
+    return (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+#else
+    return (uint32_t)time_us_64();
+#endif
+}
+#endif
 static unsigned hl_phase;
 static int hl_progress_percent, hl_progress_word;
 static lv_obj_t *hl_bar, *hl_stage, *hl_detail;
@@ -2455,6 +2468,7 @@ static void haller_flow_wipe() {
     hl_read_ms = hl_band_rows = hl_jpeg_ms = hl_memo_kib = 0;
     memset(hl_phase_ms, 0, sizeof(hl_phase_ms));
 #ifdef HALLER_LAYER_PROFILE
+    hl_capture_us = hl_encode_us = 0;
     memset(hl_detector_us, 0, sizeof(hl_detector_us));
 #endif
     secure_zero(hl_fp_text, sizeof(hl_fp_text));
@@ -2564,35 +2578,95 @@ static bool haller_page_start() {
     if (!page_still || page_w <= 0 || page_h <= 0) return false;
     ur_decoder_reset(&ur_dec);
     hl_jpeg_n = 0;
+    hl_jpeg_q = 0;
     const int zw = page_w * CAM_ZOOM, zh = page_h * CAM_ZOOM;
-    constexpr int rows_per_band = 32;   // four JPEG MCU rows; 15,360 bytes at 480 px
-    const size_t band_n = (size_t)rows_per_band * zw;
-    uint8_t *band = (uint8_t *)lv_malloc(band_n);
-    jpeg_gray_enc *enc = (jpeg_gray_enc *)lv_malloc(sizeof(jpeg_gray_enc));
-    if (!band || !enc) { if (band) lv_free(band); if (enc) lv_free(enc); return false; }
-    bool camera_ok = true;
-    const int qualities[] = {90, 80};
-    for (int q : qualities) {
-        secure_zero(enc, sizeof(*enc));
-        jpeg_gray_begin(enc, zw, zh, q, hl_jpeg, sizeof(ur_dec));
-        camera_ok = true;
-        for (int y0 = 0; y0 < zh; y0 += rows_per_band) {
-            const int rows = zh - y0 < rows_per_band ? zh - y0 : rows_per_band;
-            if (!platform_camera_band(y0, rows, band)) { camera_ok = false; break; }
-            for (int y = 0; y < rows; y += 8) {
-                const int n = rows - y < 8 ? rows - y : 8;
-                jpeg_gray_rows(enc, band + (size_t)y * zw, zw, n);
+#ifdef HALLER_LAYER_PROFILE
+    hl_capture_us = hl_encode_us = 0;
+#endif
+
+#ifdef HALLER_CAMERA_JPEG
+    // The diagnostic build tries the OV5640's JPEG engine first. The camera
+    // buffer is borrowed only until its luma has been re-encoded into hl_jpeg.
+    size_t camera_jpeg_n = 0;
+#ifdef HALLER_LAYER_PROFILE
+    uint32_t started = haller_now_us();
+#endif
+    const uint8_t *camera_jpeg = platform_camera_jpeg(&camera_jpeg_n);
+#ifdef HALLER_LAYER_PROFILE
+    hl_capture_us += haller_now_us() - started;
+#endif
+    if (camera_jpeg && camera_jpeg_n) {
+        const size_t work_n = jpeg_regray_work_bytes(zw);
+        void *work = work_n ? lv_malloc(work_n) : nullptr;
+        if (work) {
+            const int qualities[] = {90, 80};
+            for (int q : qualities) {
+#ifdef HALLER_LAYER_PROFILE
+                started = haller_now_us();
+#endif
+                hl_jpeg_n = jpeg_regray(camera_jpeg, camera_jpeg_n, q, hl_jpeg, sizeof(ur_dec),
+                                        work, work_n, HL_REGRAY_USE);
+#ifdef HALLER_LAYER_PROFILE
+                hl_encode_us += haller_now_us() - started;
+#endif
+                if (hl_jpeg_n) { hl_jpeg_q = q; break; }
             }
+            secure_zero(work, work_n);
+            lv_free(work);
         }
-        if (camera_ok) hl_jpeg_n = jpeg_gray_end(enc);
-        secure_zero(enc, sizeof(*enc));
-        if (hl_jpeg_n) { hl_jpeg_q = q; break; }
-        ur_decoder_reset(&ur_dec);
-        if (!camera_ok) break;
     }
-    secure_zero(band, band_n);
-    lv_free(enc);
-    lv_free(band);
+#endif
+
+    // Fallback: capture raw Y8 bands and encode them directly. This remains
+    // the production path until the sensor-JPEG path has been checked on-board.
+    if (!hl_jpeg_n) {
+        constexpr int rows_per_band = 32;   // four JPEG MCU rows; 15,360 bytes at 480 px
+        const size_t band_n = (size_t)rows_per_band * zw;
+        uint8_t *band = (uint8_t *)lv_malloc(band_n);
+        jpeg_gray_enc *enc = (jpeg_gray_enc *)lv_malloc(sizeof(jpeg_gray_enc));
+        if (!band || !enc) {
+            if (band) lv_free(band);
+            if (enc) lv_free(enc);
+            platform_camera_stop();
+            return false;
+        }
+        bool camera_ok = true;
+        const int qualities[] = {90, 80};
+        for (int q : qualities) {
+            secure_zero(enc, sizeof(*enc));
+            jpeg_gray_begin(enc, zw, zh, q, hl_jpeg, sizeof(ur_dec));
+            camera_ok = true;
+            for (int y0 = 0; y0 < zh; y0 += rows_per_band) {
+                const int rows = zh - y0 < rows_per_band ? zh - y0 : rows_per_band;
+#ifdef HALLER_LAYER_PROFILE
+                uint32_t capture_started = haller_now_us();
+#endif
+                const bool got_band = platform_camera_band(y0, rows, band);
+#ifdef HALLER_LAYER_PROFILE
+                hl_capture_us += haller_now_us() - capture_started;
+#endif
+                if (!got_band) { camera_ok = false; break; }
+#ifdef HALLER_LAYER_PROFILE
+                uint32_t encode_started = haller_now_us();
+#endif
+                for (int y = 0; y < rows; y += 8) {
+                    const int n = rows - y < 8 ? rows - y : 8;
+                    jpeg_gray_rows(enc, band + (size_t)y * zw, zw, n);
+                }
+#ifdef HALLER_LAYER_PROFILE
+                hl_encode_us += haller_now_us() - encode_started;
+#endif
+            }
+            if (camera_ok) hl_jpeg_n = jpeg_gray_end(enc);
+            secure_zero(enc, sizeof(*enc));
+            if (hl_jpeg_n) { hl_jpeg_q = q; break; }
+            ur_decoder_reset(&ur_dec);
+            if (!camera_ok) break;
+        }
+        secure_zero(band, band_n);
+        lv_free(enc);
+        lv_free(band);
+    }
     platform_camera_stop();   // the still remains held; only the high-resolution capture stops
     if (!hl_jpeg_n) { ur_decoder_reset(&ur_dec); return false; }
     hl_active = true;
@@ -3486,6 +3560,13 @@ static void build_page_review() {
             lv_obj_align(jpeg_timing, LV_ALIGN_TOP_MID, 0, BAR + 90);
             list_y += 54;
 #ifdef HALLER_LAYER_PROFILE
+            snprintf(line, sizeof(line), "Capture/encode %u/%u ms",
+                     (unsigned)((hl_capture_us + 500) / 1000),
+                     (unsigned)((hl_encode_us + 500) / 1000));
+            lv_obj_t *capture_profile = text(scr, line, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
+            lv_obj_set_width(capture_profile, CW);
+            lv_obj_align(capture_profile, LV_ALIGN_TOP_MID, 0, BAR + 108);
+            list_y += 18;
             char detector[192];
             snprintf(detector, sizeof(detector),
                      "P1 e1-e8/d4 (10ms): %u/%u/%u/%u/%u/%u/%u/%u/%u\n"
@@ -3512,7 +3593,7 @@ static void build_page_review() {
                      (unsigned)((hl_detector_us[1][14] + 5000) / 10000));
             lv_obj_t *detector_profile = text(scr, detector, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
             lv_obj_set_width(detector_profile, CW);
-            lv_obj_align(detector_profile, LV_ALIGN_TOP_MID, 0, BAR + 108);
+            lv_obj_align(detector_profile, LV_ALIGN_TOP_MID, 0, BAR + 126);
             list_y += 72;
 #endif
         }
