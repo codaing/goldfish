@@ -38,6 +38,10 @@ struct HallerUse {
     unsigned parallel_jobs;             // split detector/reader jobs dispatched (no picture or seed data)
 #ifdef HALLER_LAYER_PROFILE
     uint32_t detector_us[2][15];           // pass 1: e1-e8,d4; pass 2: e1-e3,e1-skip,d3-d1,head; row-source time
+    uint32_t reader_us[3];                  // reader network time in find, words/reread, fingerprint/code phases
+    unsigned reader_calls[3];
+    uint32_t fingerprint_us;                // BIP39 PBKDF2 + BIP32 master fingerprint calculation
+    unsigned fingerprint_calls;
 #endif
 #ifdef SIM_X11
     unsigned reader_runs, reader_columns; // simulator-only counts of actual network work
