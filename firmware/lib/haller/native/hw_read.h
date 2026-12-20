@@ -208,7 +208,6 @@ typedef struct {
     size_t scratch_size;
     hw_line_memo *memo;
     int memos;
-    int memo_bare;                /* 1: new memo entries keep no copy of their pixels (never found again) */
     hw_obox *boxes;               /* boxes of the search of the photo (read by HW_BOX) */
     int nboxes, box_capacity;
     int det_boxes;                /* HW_LEAN_SEARCH: boxes of the table once the detection is made (the later ones are

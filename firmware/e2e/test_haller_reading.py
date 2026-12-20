@@ -59,9 +59,9 @@ def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch, capfd):
         ("minimum", True, False),
         ("adaptive", False, False),
         ("baseline", False, True),
-        ("baseline", False, True),
-        ("adaptive", False, False),
         ("minimum", True, False),
+        ("adaptive", False, False),
+        ("baseline", False, True),
     )
     reports = {name: [] for name in ("minimum", "adaptive", "baseline")}
     for mode, min_band, preview_memo in modes:
@@ -105,6 +105,7 @@ def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch, capfd):
 
     all_reports = [r for mode in reports.values() for r in mode]
     assert len(all_reports) == 6
+    assert all(r["read_ms"] > 0 for r in all_reports), all_reports
     assert len({r["hash"] for r in all_reports}) == 1, all_reports  # byte-identical recognition result
 
     minimum, adaptive, baseline = (reports[name] for name in ("minimum", "adaptive", "baseline"))
@@ -128,8 +129,9 @@ def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch, capfd):
             total = [r["read_ms"] for r in values]
             phases = [r["phases"] for r in values]
             print(f"{name}: read ms median/range {statistics.median(total):.0f}/"
-                  f"{min(total)}-{max(total)}; memo capacity median "
-                  f"{statistics.median(r['memo_capacity'] for r in values):.0f} bytes")
+                  f"{min(total)}-{max(total)}; memo capacity/used medians "
+                  f"{statistics.median(r['memo_capacity'] for r in values):.0f}/"
+                  f"{statistics.median(r['memo_used'] for r in values):.0f} bytes")
             print(f"{name}: phase ms medians find/words/verify/JPEG "
                   f"{tuple(int(statistics.median(p[i] for p in phases)) for i in range(4))}; "
                   f"reader runs/columns {tuple((r['reader_runs'], r['reader_columns']) for r in values)}")

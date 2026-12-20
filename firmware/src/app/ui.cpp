@@ -6,6 +6,9 @@
 #include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef SIM_X11
+#include <chrono>
+#endif
 #include <wally_core.h>
 #include <src/libs/qrcode/qrcodegen.h>
 #include "address_verify.h"
@@ -2410,6 +2413,14 @@ static uint32_t hl_read_ms;
 static unsigned hl_band_rows, hl_memo_kib;
 // Aggregate timings only: no words, fingerprints or image data are logged on the board.
 static uint32_t hl_phase_ms[3], hl_phase_tick, hl_jpeg_ms;
+static uint32_t haller_now_ms() {
+#ifdef SIM_X11
+    return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+#else
+    return lv_tick_get();
+#endif
+}
 static unsigned hl_phase;
 static int hl_progress_percent, hl_progress_word;
 static lv_obj_t *hl_bar, *hl_stage, *hl_detail;
@@ -2479,15 +2490,15 @@ static const char *haller_stage_text(haller_stage s) {
 // Called by the engine during the reading (at most every 0.1 s, and at each
 // stage): the bar and the stage, drawn at once (the reading holds the timer).
 static void haller_profile_tick(unsigned phase) {
-    const uint32_t now = lv_tick_get();
+    const uint32_t now = haller_now_ms();
     hl_phase_ms[hl_phase] += now - hl_phase_tick;
     hl_phase_tick = now;
     hl_phase = phase;
 }
 static int haller_timed_rows(void *user, int y0, int y1, uint8_t *out) {
-    const uint32_t started = lv_tick_get();
+    const uint32_t started = haller_now_ms();
     const int rc = jpeg_rows_read(user, y0, y1, out);
-    hl_jpeg_ms += lv_tick_get() - started;
+    hl_jpeg_ms += haller_now_ms() - started;
     return rc;
 }
 static void haller_progress_cb(const haller_progress *p, void *) {
@@ -2625,7 +2636,7 @@ static void haller_page_tick() {
     qrscan_free();
     word_reader_free();
     hl_last_stage = nullptr;
-    const uint32_t read_started = lv_tick_get();
+    const uint32_t read_started = haller_now_ms();
     hl_read_ms = hl_band_rows = hl_jpeg_ms = hl_memo_kib = 0;
     memset(hl_phase_ms, 0, sizeof(hl_phase_ms));
     hl_progress_percent = hl_progress_word = -1;
@@ -2728,7 +2739,7 @@ static void haller_page_tick() {
     const uint32_t jpeg_guard = hl_jpeg_n ? ur_checksum(hl_jpeg, hl_jpeg_n) : 0;
 #endif
     hl_phase = 0;
-    hl_phase_tick = lv_tick_get();
+    hl_phase_tick = haller_now_ms();
     int err = !jr ? HALLER_ERR_MEMORY
               : !pic.rows ? HALLER_ERR_ARGUMENT
               : !small || !r || !pic.band.p || !scratch_raw ? HALLER_ERR_MEMORY
@@ -2751,7 +2762,7 @@ static void haller_page_tick() {
                 "scratch %zu/%zu search %zu/%zu model/context %zu parallel jobs %u reader runs %u columns %u\n",
                 err, err == HALLER_OK ? (int)r->status : -1, err == HALLER_OK ? r->count : 0,
                 err == HALLER_OK ? (int)r->fingerprint : -1, err == HALLER_OK ? r->fingerprint_text : "",
-                err == HALLER_OK ? (int)r->check_code : -1, hash, (unsigned)(lv_tick_get() - read_started), use.memo, use.memo_n, use.scratch, use.scratch_n,
+                err == HALLER_OK ? (int)r->check_code : -1, hash, (unsigned)(haller_now_ms() - read_started), use.memo, use.memo_n, use.scratch, use.scratch_n,
                 use.search, use.search_n, small_n, use.parallel_jobs, use.reader_runs, use.reader_columns);
         fprintf(stderr, "haller: picture %s %dx%d jpeg %zu q%d band %zu rows decoded %ld; scratch %s; LVGL pool free %zu, largest %zu\n",
                 pic.rows ? "jpeg" : "whole", pic.w, pic.h, pic.rows ? hl_jpeg_n : (size_t)0, hl_jpeg_q, pic.band.n,
@@ -2842,7 +2853,7 @@ static void haller_page_tick() {
     // memo, metadata, padding and temporary picture buffers, even on error.
     secure_zero(&scan_buffers, sizeof(scan_buffers));
     hl_jpeg_n = 0;
-    hl_read_ms = lv_tick_get() - read_started;
+    hl_read_ms = haller_now_ms() - read_started;
     if (msg) haller_fail(msg, sub);
     else ui_goto(UI_PAGE_REVIEW);
 }
