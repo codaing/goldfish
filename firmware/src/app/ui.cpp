@@ -477,7 +477,7 @@ static void build_home() {
 // Also lent to the word reader while words are read (nothing shows it then;
 // preview_image() takes it back): the board's heap can't hold all of the
 // reader's buffers.
-alignas(4) static uint8_t preview_buf[PREV_W * PREV_H];
+alignas(16) static uint8_t preview_buf[PREV_W * PREV_H];
 static_assert(sizeof(preview_buf) >= WR_LEND_BYTES, "the word reader's loan doesn't fit");
 static lv_image_dsc_t preview_dsc;
 static lv_obj_t *preview_img, *scan_msg, *scan_sub, *scan_bar;
@@ -2585,10 +2585,15 @@ static void haller_page_tick() {
         pic.band.n = (size_t)HALLER_BAND_ROWS * pic.w;
         pic.band.p = (uint8_t *)lv_malloc(pic.band.n);
     } // haller_page_start only enters this step after the band JPEG was created.
-    size_t small_n = haller_small_bytes();
-    void *small_raw = lv_malloc(small_n + 15), *small = (void *)(((uintptr_t)small_raw + 15) & ~(uintptr_t)15);
+    // The model/context and the memo share the idle preview buffer. Reserve
+    // the aligned tail for the small unpacked model + context, preserving
+    // the engine's measured memo floor. No LVGL allocation, no fragmentation.
+    const size_t small_n = haller_small_bytes();  // already a multiple of 16
+    constexpr size_t preview_n = sizeof(preview_buf) & ~(size_t)15;
+    static_assert(preview_n > MEMO_FLOOR, "Haller preview must hold its memo floor");
+    const size_t memo_n = small_n && small_n <= preview_n - MEMO_FLOOR ? preview_n - small_n : 0;
+    void *small = memo_n ? preview_buf + memo_n : nullptr;
     haller_result *r = (haller_result *)lv_malloc(sizeof(haller_result));
-    // the cache: preview_buf, which nothing shows while this screen is up (the word reader gives it back first)
     uint8_t *memo = preview_buf;
     if (r) memset(r, 0, sizeof(*r));
     HallerUse use = {};
@@ -2601,8 +2606,8 @@ static void haller_page_tick() {
 #endif
     int err = !jr ? HALLER_ERR_MEMORY
               : !pic.rows ? HALLER_ERR_ARGUMENT
-              : !small_raw || !r || !pic.band.p ? HALLER_ERR_MEMORY
-              : haller_page_read(pic, small, {memo, sizeof(preview_buf)}, {page_still, search_room}, haller_progress_cb,
+              : !small || !r || !pic.band.p ? HALLER_ERR_MEMORY
+              : haller_page_read(pic, small, {memo, memo_n}, {page_still, search_room}, haller_progress_cb,
                                  nullptr, r, &use);
     hl_bar = hl_stage = hl_detail = nullptr;
 #ifdef SIM_X11
@@ -2610,11 +2615,11 @@ static void haller_page_tick() {
         uint32_t hash = 2166136261u;
         for (size_t j = 0; r && j < sizeof(*r); j++) hash = (hash ^ ((const uint8_t *)r)[j]) * 16777619u;
         fprintf(stderr, "haller: error %d status %d words %d fingerprint %d '%s' code %d result %08x memo %zu/%zu "
-                "scratch %zu/%zu search %zu/%zu\n",
+                "scratch %zu/%zu search %zu/%zu model/context %zu\n",
                 err, err == HALLER_OK ? (int)r->status : -1, err == HALLER_OK ? r->count : 0,
                 err == HALLER_OK ? (int)r->fingerprint : -1, err == HALLER_OK ? r->fingerprint_text : "",
                 err == HALLER_OK ? (int)r->check_code : -1, hash, use.memo, use.memo_n, use.scratch, use.scratch_n,
-                use.search, use.search_n);
+                use.search, use.search_n, small_n);
         fprintf(stderr, "haller: picture %s %dx%d jpeg %zu q%d band %zu rows decoded %ld; LVGL pool free %zu, largest %zu\n",
                 pic.rows ? "jpeg" : "whole", pic.w, pic.h, pic.rows ? hl_jpeg_n : (size_t)0, hl_jpeg_q, pic.band.n,
                 jr ? jr->decoded_rows : 0L, (size_t)pool.free_size, (size_t)pool.free_biggest_size);
@@ -2648,7 +2653,7 @@ static void haller_page_tick() {
         // Show the last phase and non-secret counts, not the scanned words.
         // Buffer usage is an estimate from the bytes written before wiping.
         const char *step = !jr ? "JPEG decoder allocation"
-                           : !small_raw ? "model/context allocation"
+                           : !small ? "model/context reserve"
                            : !r ? "result allocation"
                            : !pic.band.p ? "JPEG band allocation"
                            : hl_last_stage ? hl_last_stage
@@ -2659,8 +2664,16 @@ static void haller_page_tick() {
                      step, (unsigned)((use.search + 1023) / 1024), (unsigned)(use.search_n / 1024),
                      (unsigned)((use.scratch + 1023) / 1024), (unsigned)((use.scratch_n + 1023) / 1024),
                      (unsigned)((use.memo + 1023) / 1024), (unsigned)((use.memo_n + 1023) / 1024));
+        } else if (!small) {
+            snprintf(hl_memory_detail, sizeof(hl_memory_detail),
+                     "Memory: %s\nNeed %u bytes; reserve %u\nRetake or type the words.",
+                     step, (unsigned)small_n, (unsigned)(preview_n - MEMO_FLOOR));
         } else {
-            snprintf(hl_memory_detail, sizeof(hl_memory_detail), "Memory: %s\nRetake or type the words.", step);
+            lv_mem_monitor_t pool;
+            lv_mem_monitor(&pool);
+            snprintf(hl_memory_detail, sizeof(hl_memory_detail),
+                     "Memory: %s\nUI free %u, largest %u bytes\nRetake or type the words.",
+                     step, (unsigned)pool.free_size, (unsigned)pool.free_biggest_size);
         }
         sub = hl_memory_detail;
     } else if (err == HALLER_OK && r->status != HALLER_NOT_FOUND) {
@@ -2678,7 +2691,6 @@ static void haller_page_tick() {
     }
     secure_zero(preview_buf, sizeof(preview_buf));   // the cache (haller_page_read wiped it too)
     if (r) { secure_zero(r, sizeof(*r)); lv_free(r); }
-    if (small_raw) { secure_zero(small_raw, small_n + 15); lv_free(small_raw); }
     if (pic.band.p) { secure_zero(pic.band.p, pic.band.n); lv_free(pic.band.p); }
     if (jr) { secure_zero(jr, sizeof(*jr)); lv_free(jr); }
     ur_decoder_reset(&ur_dec);   // the JPEG

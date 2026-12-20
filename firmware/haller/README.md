@@ -41,9 +41,12 @@ Not yet run on a real board. Where each statement comes from:
     At the end of a reading, once what it found is no longer needed, the frame also holds the analysis of the words
     read (about 74 KB for 24 words);
   - one block of the heap, for the work of one step (75,008 bytes);
-  - the preview buffer (43,200 bytes), which no screen shows during a reading: a cache of the network outputs
-    (the same readings as with 64 KB, at about the same speed; with its table of 32 entries the floor is 36 KB, below
-    which some pages fail).
+  - the preview buffer (43,200 bytes), which no screen shows during a reading: its aligned tail holds the small
+    model metadata and context, and its front holds the cache of network outputs (at least 36 KiB, the measured
+    MEMO_FLOOR for a table of 32 entries). HW_UNPACKED is required: on ARM the model opener otherwise tries to
+    reorder and copy the unused int16 weights into RAM, even though recognition uses the int8 networks in flash.
+    The simulator now exercises the scalar model-open path as well, where this option matters. No model or
+    context allocation is made from the LVGL pool.
 
 - **The picture**: the engine never holds the whole 480 x 360 picture (172,800 bytes). It asks for rows
   as it needs them, 16 at a time, and keeps the last ones in a band of 32 rows (15,360 bytes). On this branch the

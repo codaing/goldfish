@@ -8,10 +8,11 @@
 //   - scratch: one block of the heap (HALLER_SCRATCH_BYTES): the work of one step
 //   the largest block (the camera's frame) also holds the last step, the analysis of the words read, once the
 //   reading no longer needs what it found there
-//   - memo: preview_buf (43,200 bytes), shown by no screen during a reading: a cache of what the networks computed;
-//     smaller is slower, down to a floor (MEMO_FLOOR, set in platformio.ini with a table of 32 entries) below which
-//     some pages can't be read
-// plus haller_small_bytes() for the context and the model, from the caller (the LVGL pool too).
+//   - memo: the front of preview_buf (43,200 bytes), shown by no screen during a reading: a cache of what the networks
+//     computed; smaller is slower, down to MEMO_FLOOR (set in platformio.ini with a table of 32 entries)
+//   - the aligned tail of preview_buf for haller_small_bytes(): the unpacked model metadata and context. The int16
+//     weights are read in flash with HW_UNPACKED; the int8 networks have their own in-place weights.
+// The caller guarantees the model/context and memo are disjoint and wipes the whole preview buffer after reading.
 #include <stddef.h>
 #include <stdint.h>
 extern "C" {

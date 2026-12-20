@@ -1,5 +1,8 @@
 // Haller-2 lite in the signer: the engine on blocks lent by the signer. See haller_glue.h.
 #include "haller_glue.h"
+#ifndef HW_UNPACKED
+#error "The int8 signer must not allocate packed copies of the legacy int16 model."
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <wally_bip32.h>

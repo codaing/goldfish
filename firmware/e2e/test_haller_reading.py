@@ -39,6 +39,8 @@ def hdev(tmp_path, monkeypatch):
 
 
 def test_haller_reads_the_demo_page(hdev):
+    # sim_haller uses the scalar model opener too: this would fail on
+    # native as on RP2350 if unused legacy model packing were enabled.
     hdev.tap("Scan")
     hdev.show_page(SAMPLES / "handwritten_page_demo.png")
     hdev.wait_for(lambda: hdev.screen == "PAGE_REVIEW", ms=30000, what="Haller to read the demo page")
