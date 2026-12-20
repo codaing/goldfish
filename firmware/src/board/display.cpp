@@ -4,9 +4,6 @@
 #include "hardware/pwm.h"
 #include "board_pins.h"
 #include "../app/ui.h"
-#ifdef HALLER_READER
-#include "../haller/haller_glue.h"
-#endif
 
 // ST7789 (2-inch) and ST7796 (3.5-inch) share this Waveshare init sequence.
 static const uint8_t INIT_SEQ[] = {
