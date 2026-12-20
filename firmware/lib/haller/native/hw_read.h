@@ -171,8 +171,6 @@ typedef struct {
     int frames;
     float *log_probs;             /* classes x frames, the outputs of the reader */
     float *scores;                /* scores of the dictionary words on log_probs, NULL until asked */
-    float *raw_full, *raw_short;  /* scores of the full and abbreviated forms of a word crop, the digits before the
-                                     word paying prefix_cost; NULL until asked */
 } hw_line_memo;
 
 /* memos of word crops a reading keeps (the cache of the reader outputs); a board build sets a smaller table */
