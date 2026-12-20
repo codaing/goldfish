@@ -6,6 +6,7 @@
 #include <string.h>
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
+#include "hardware/structs/dma.h"
 #include "hardware/irq.h"
 #include "hardware/sync.h"
 #include "hardware/pio.h"
@@ -583,7 +584,7 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
     size_t n = 0, scanned = 0, eoi = (size_t)-1;
     uint32_t t0 = millis();
     while (millis() - t0 < 1000) {
-        n = jpeg_cap - dma_channel_get_trans_count(dma_ch);
+        n = jpeg_cap - dma_hw->ch[dma_ch].transfer_count;
         if (n > scanned) {
             size_t i = scanned ? scanned - 1 : 0;
             for (; i + 1 < n; i++) {
@@ -594,7 +595,7 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
         if (eoi != (size_t)-1 || !dma_channel_is_busy(dma_ch)) break;
         tight_loop_contents();
     }
-    n = jpeg_cap - dma_channel_get_trans_count(dma_ch);
+    n = jpeg_cap - dma_hw->ch[dma_ch].transfer_count;
     dma_channel_abort(dma_ch);
     dma_channel_acknowledge_irq0(dma_ch);
     pio_sm_set_enabled(pio, sm, false);
