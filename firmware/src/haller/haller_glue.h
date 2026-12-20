@@ -5,7 +5,9 @@
 // the fingerprint or the Word Check Code written on the page when there is one. It needs no memory of its own: during
 // a reading it borrows three blocks the signer does not use then, and gives them back wiped:
 //   - search: the camera's frame (86,400 bytes on the 2-inch board; 118,784 on the 3.5-inch board): what the reading finds on the page
-//   - scratch: one block of the heap (HALLER_SCRATCH_BYTES): the work of one step
+//   - scratch: one contiguous block (HALLER_SCRATCH_BYTES), from the general heap or the idle LVGL pool:
+//     the work of one step. The caller may swap the smaller JPEG/result buffers into the general heap
+//     and suspend screen updates when the general heap cannot lend this large block.
 //   the largest block (the camera's frame) also holds the last step, the analysis of the words read, once the
 //   reading no longer needs what it found there
 //   - memo: the front of preview_buf (43,200 bytes), shown by no screen during a reading: a cache of what the networks
@@ -49,11 +51,13 @@ struct HallerPicture {
     HallerBlock band;
 };
 
-// Reads the picture in the blocks given. small: haller_small_bytes() bytes, 16-byte aligned. Returns HALLER_OK and
+// Reads the picture in the blocks given. small: haller_small_bytes() bytes, 16-byte aligned.
+// scratch: HALLER_SCRATCH_BYTES + 15 bytes (alignment allowance), owned and freed by the caller.
+// Returns HALLER_OK and
 // fills r (status HALLER_NOT_FOUND when no seed was found), or a HALLER_ERR_*: HALLER_ERR_MEMORY when the page needs
 // more memory than this device has, HALLER_ERR_HOST when the source failed. Every block is wiped before it returns.
 int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, HallerBlock search,
-                     haller_progress_fn progress, void *user, haller_result *r, HallerUse *use);
+                     HallerBlock scratch, haller_progress_fn progress, void *user, haller_result *r, HallerUse *use);
 
 // Platform hook: the reading's progress, after the screen is drawn (the simulator's SIM_SHOTS takes a screenshot);
 // a weak no-op elsewhere.

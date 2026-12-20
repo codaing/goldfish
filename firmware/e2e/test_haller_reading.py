@@ -49,6 +49,22 @@ def test_haller_reads_the_demo_page(hdev):
     assert "Not verified: check each word" in text, text
 
 
+def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch):
+    """Exercise the hardware fallback when the general heap can't lend a 75 KiB block."""
+    monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
+    d = Device(tmp_path, env={"SIM_HALLER_UI_SCRATCH": "1"})
+    try:
+        d.tap("Scan")
+        d.show_page(SAMPLES / "handwritten_page_demo.png")
+        d.wait_for(lambda: d.screen == "PAGE_REVIEW", ms=30000,
+                   what="Haller to read the demo page using UI scratch")
+        text = d.text()
+        assert "All 12 read" in text, text
+        assert "Not verified: check each word" in text, text
+    finally:
+        d.close()
+
+
 def test_haller_rejects_repeated_strokes(hdev, tmp_path):
     page = Image.new("L", (1400, 1800), 225)
     draw = ImageDraw.Draw(page)
@@ -73,9 +89,13 @@ def test_haller_rejects_repeated_strokes(hdev, tmp_path):
     assert any(action in text for action in ("Retake", "Type words")), text
 
 
-def test_haller_memory_error_reports_stage_and_budget(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ui_scratch", [False, True], ids=["heap", "ui-pool"])
+def test_haller_memory_error_reports_stage_and_budget(tmp_path, monkeypatch, ui_scratch):
     monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
-    d = Device(tmp_path, env={"SIM_HALLER_SMALL_SEARCH": "1"})
+    env = {"SIM_HALLER_SMALL_SEARCH": "1"}
+    if ui_scratch:
+        env["SIM_HALLER_UI_SCRATCH"] = "1"
+    d = Device(tmp_path, env=env)
     try:
         d.tap("Scan")
         d.show_page(SAMPLES / "handwritten_page_demo.png")

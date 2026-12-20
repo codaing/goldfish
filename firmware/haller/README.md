@@ -40,7 +40,12 @@ Not yet run on a real board. Where each statement comes from:
     A page that cannot be read never produces a partial seed.
     At the end of a reading, once what it found is no longer needed, the frame also holds the analysis of the words
     read (about 74 KB for 24 words);
-  - one block of the heap, for the work of one step (75,008 bytes);
+  - one contiguous block for the work of one step (75,008 bytes); the general heap is tried first.
+    If it cannot satisfy this request on real hardware, the JPEG decoder, row cache (16 instead of 32 rows),
+    and result are allocated from its available smaller blocks instead. A minimal static reading message
+    replaces the live progress UI so LVGL can lend the large scratch block, with no screen changes while it
+    is held. The entire scratch block is wiped and returned before showing results. Both memory paths run
+    the same recognizer and preserve the same search arena;
   - the preview buffer (43,200 bytes), which no screen shows during a reading: its aligned tail holds the small
     model metadata and context, and its front holds the cache of network outputs (at least 36 KiB, the measured
     MEMO_FLOOR for a table of 32 entries). HW_UNPACKED is required: on ARM the model opener otherwise tries to

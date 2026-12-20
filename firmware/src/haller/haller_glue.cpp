@@ -66,7 +66,7 @@ static size_t used_both_ends(const uint8_t *p, size_t n) {
 }
 
 int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, HallerBlock search,
-                     haller_progress_fn progress, void *user, haller_result *r, HallerUse *use) {
+                     HallerBlock scratch, haller_progress_fn progress, void *user, haller_result *r, HallerUse *use) {
     memset(use, 0, sizeof(*use));
     static bool int8_open;
     if (!int8_open) {   // the 8-bit networks, once: their arrays in flash
@@ -75,9 +75,15 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
     }
     memo = aligned(memo);
     search = aligned(search);
+    scratch = aligned(scratch);
     use->memo_n = memo.n;
     use->search_n = search.n;
+    use->scratch_n = scratch.n;
     if (!small || ((uintptr_t)small & 15) || !memo.p || !search.p) return HALLER_ERR_ARGUMENT;
+    if (!scratch.p || scratch.n < HALLER_SCRATCH_BYTES) {
+        use->memory_step = "scratch workspace";
+        return HALLER_ERR_MEMORY;
+    }
     uint8_t *model_mem = (uint8_t *)small, *ctx_mem = model_mem + up16(model_bytes());
     haller_model *model;
     int err = haller_model_open(&model, haller_model_blob, (size_t)(haller_model_blob_end - haller_model_blob),
@@ -86,15 +92,6 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
         if (err == HALLER_ERR_MEMORY) use->memory_step = "model initialization";
         return err;
     }
-    // the work block, from the heap
-    const size_t sn = HALLER_SCRATCH_BYTES;
-    void *raw = malloc(sn + 15);
-    if (!raw) {
-        use->memory_step = "heap scratch allocation";
-        secure_zero(model_mem, model_bytes());
-        return HALLER_ERR_MEMORY;
-    }
-    HallerBlock scratch = aligned({(uint8_t *)raw, sn + 15});
     memset(scratch.p, 0, scratch.n);   // cleared first, so that what the reading used can be measured after it
     memset(memo.p, 0, memo.n);
     memset(search.p, 0, search.n);
@@ -119,7 +116,6 @@ int haller_page_read(const HallerPicture &pic, void *small, HallerBlock memo, Ha
     secure_zero(memo.p, memo.n);
     secure_zero(search.p, search.n);
     secure_zero(ctx_mem, haller_ctx_memory_size());
-    free(raw);
     return err;
 }
 
