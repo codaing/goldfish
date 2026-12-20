@@ -409,10 +409,37 @@ static int memo_read_pair(hw_ctx *ctx, hw_line_memo *a, hw_line_memo *b)
     const size_t n0 = hw8_bench_reader_work(a->ink_width);
     const size_t n1 = hw8_bench_reader_work(b->ink_width);
     if (n0 && n1) {
-        hw_arena work = hw_scratch(ctx);
-        void *w0 = hw_take(&work, n0 + 8);
-        void *w1 = hw_take(&work, n1 + 8);
-        if (!work.failed) {
+        /* Prefer two scratch workspaces. If they do not both fit, borrow the unused tail of the search arena
+           for the smaller reader. A local arena copy leaves the search cursor unchanged after this synchronous job. */
+        const size_t z0 = (n0 + 15) & ~(size_t)7, z1 = (n1 + 15) & ~(size_t)7;
+        hw_arena scratch = hw_scratch(ctx);
+        void *w0 = NULL, *w1 = NULL;
+        if (z0 + z1 <= scratch.left) {
+            w0 = hw_take(&scratch, n0 + 8);
+            w1 = hw_take(&scratch, n1 + 8);
+        } else {
+            hw_arena search = ctx->search;
+            const int zero_larger = n0 >= n1;
+            const size_t large = zero_larger ? z0 : z1, small = zero_larger ? z1 : z0;
+            if (!search.failed && large <= scratch.left && small <= search.left) {
+                if (zero_larger) {
+                    w0 = hw_take(&scratch, n0 + 8);
+                    w1 = hw_take(&search, n1 + 8);
+                } else {
+                    w1 = hw_take(&scratch, n1 + 8);
+                    w0 = hw_take(&search, n0 + 8);
+                }
+            } else if (!search.failed && large <= search.left && small <= scratch.left) {
+                if (zero_larger) {
+                    w0 = hw_take(&search, n0 + 8);
+                    w1 = hw_take(&scratch, n1 + 8);
+                } else {
+                    w1 = hw_take(&search, n1 + 8);
+                    w0 = hw_take(&scratch, n0 + 8);
+                }
+            }
+        }
+        if (w0 && w1) {
             int frames1 = 0;
             const int frames0 = hw8_bench_reader_logits_pair(a->ink, a->ink_width, a->log_probs, w0, n0 + 8,
                                                               b->ink, b->ink_width, b->log_probs, w1, n1 + 8,
