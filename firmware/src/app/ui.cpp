@@ -2413,6 +2413,9 @@ static uint32_t hl_read_ms;
 static unsigned hl_band_rows, hl_memo_kib;
 // Aggregate timings only: no words, fingerprints or image data are logged on the board.
 static uint32_t hl_phase_ms[3], hl_phase_tick, hl_jpeg_ms;
+#ifdef HALLER_LAYER_PROFILE
+static uint32_t hl_detector_us[2][15];
+#endif
 static uint32_t haller_now_ms() {
 #ifdef SIM_X11
     return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -2451,6 +2454,9 @@ static void haller_flow_wipe() {
     hl_doubtful = 0;
     hl_read_ms = hl_band_rows = hl_jpeg_ms = hl_memo_kib = 0;
     memset(hl_phase_ms, 0, sizeof(hl_phase_ms));
+#ifdef HALLER_LAYER_PROFILE
+    memset(hl_detector_us, 0, sizeof(hl_detector_us));
+#endif
     secure_zero(hl_fp_text, sizeof(hl_fp_text));
     secure_zero(hl_words, sizeof(hl_words));
     hl_bar = hl_stage = hl_detail = nullptr;
@@ -2639,6 +2645,9 @@ static void haller_page_tick() {
     const uint32_t read_started = haller_now_ms();
     hl_read_ms = hl_band_rows = hl_jpeg_ms = hl_memo_kib = 0;
     memset(hl_phase_ms, 0, sizeof(hl_phase_ms));
+#ifdef HALLER_LAYER_PROFILE
+    memset(hl_detector_us, 0, sizeof(hl_detector_us));
+#endif
     hl_progress_percent = hl_progress_word = -1;
     // Reserve the largest block first. If the general heap cannot give us
     // one contiguous 75 KiB block, switch pools: the three much smaller
@@ -2758,6 +2767,9 @@ static void haller_page_tick() {
               : haller_page_read(pic, small, {memo, memo_n}, {page_still, search_room},
                                  {(uint8_t *)scratch_raw, scratch_n}, haller_progress_cb, nullptr, r, &use);
     haller_profile_tick(hl_phase);
+#ifdef HALLER_LAYER_PROFILE
+    memcpy(hl_detector_us, use.detector_us, sizeof(hl_detector_us));
+#endif
     // Return the scratch block before constructing any review/error UI.
     const bool scratch_available = scratch_raw != nullptr;
     if (scratch_raw) {
@@ -3473,6 +3485,36 @@ static void build_page_review() {
             lv_obj_set_width(jpeg_timing, CW);
             lv_obj_align(jpeg_timing, LV_ALIGN_TOP_MID, 0, BAR + 90);
             list_y += 54;
+#ifdef HALLER_LAYER_PROFILE
+            char detector[192];
+            snprintf(detector, sizeof(detector),
+                     "P1 e1-e8/d4 (10ms): %u/%u/%u/%u/%u/%u/%u/%u/%u\n"
+                     "P2 e1-e3/e1*/d3-d1/head (10ms): %u/%u/%u/%u/%u/%u/%u/%u\n"
+                     "Rows P1/P2 (10ms): %u/%u",
+                     (unsigned)((hl_detector_us[0][0] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][1] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][2] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][3] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][4] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][5] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][6] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][7] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][8] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][0] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][1] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][2] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][12] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][9] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][10] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][11] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][13] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[0][14] + 5000) / 10000),
+                     (unsigned)((hl_detector_us[1][14] + 5000) / 10000));
+            lv_obj_t *detector_profile = text(scr, detector, &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
+            lv_obj_set_width(detector_profile, CW);
+            lv_obj_align(detector_profile, LV_ALIGN_TOP_MID, 0, BAR + 108);
+            list_y += 72;
+#endif
         }
     }
 #endif
