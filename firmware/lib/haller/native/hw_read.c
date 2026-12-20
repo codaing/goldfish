@@ -297,7 +297,8 @@ hw_line_memo *hw_memo_find(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uin
 
 /* A new memo entry. Keep its pixel copy only when room remains after the network outputs; a bare entry is still
    reusable by its 64-bit crop hash and dimensions. */
-static int new_memo(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t hash, hw_line_memo **out)
+static int new_memo(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t hash, int keep_pixels,
+                    hw_line_memo **out)
 {
     const hw_engine *e = ctx->e;
     if (ctx->memos >= HW_LINE_MEMOS)
@@ -382,11 +383,11 @@ static int new_memo(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t h
         else
             hw_log_softmax_classes(m.log_probs, e->classes, frames);
     }
-    /* Pixel copies are only a collision check for the hash key. They are optional: never clear cached logits just
-       because the extra copy does not fit. */
+    /* Pixel copies are only a collision check for the hash key. They are optional: never clear cached logits or
+       requested word scores just because the extra copy does not fit. */
     const size_t pixel_bytes = (size_t)w * (size_t)h;
     const size_t pixel_aligned = (pixel_bytes + 7) & ~(size_t)7;
-    if (pixel_aligned <= ctx->arena.left) {
+    if (keep_pixels && !ctx->arena.failed && pixel_aligned <= ctx->arena.left) {
         uint8_t *kept = hw_take(&ctx->arena, pixel_bytes);
         if (kept) {
             memcpy(kept, pixels, pixel_bytes);
@@ -404,10 +405,10 @@ int hw_line_outputs(hw_ctx *ctx, const uint8_t *pixels, int w, int h, int scores
         return -1;
     const uint64_t hash = hw_crop_hash(pixels, w, h);
     hw_line_memo *m = hw_memo_find(ctx, pixels, w, h, hash);
-    if (!m && new_memo(ctx, pixels, w, h, hash, &m)) {
+    if (!m && new_memo(ctx, pixels, w, h, hash, !scores, &m)) {
         /* The cache is emptied only when essential outputs do not fit; pixel copies are opportunistic. */
         hw_ctx_clear(ctx);
-        if (new_memo(ctx, pixels, w, h, hash, &m))
+        if (new_memo(ctx, pixels, w, h, hash, !scores, &m))
             return -1;
     }
     *out = m;
@@ -418,7 +419,7 @@ int hw_line_outputs(hw_ctx *ctx, const uint8_t *pixels, int w, int h, int scores
         if (!sc) {
             /* The score array is essential, so clear the cache and recompute this crop; pixel copies remain optional. */
             hw_ctx_clear(ctx);
-            if (new_memo(ctx, pixels, w, h, hash, &m))
+            if (new_memo(ctx, pixels, w, h, hash, 0, &m))
                 return -1;
             *out = m;
             if (!m->ink_width)
