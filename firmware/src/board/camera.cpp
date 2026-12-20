@@ -539,7 +539,11 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
     wr(0x471c, 0x50);
     wr(0x501f, 0x00);
     wr(0x4300, 0x30);  // YUV422 into the OV5640 JPEG encoder
-    wr(0x4713, 0x01);  // compression mode 1: one HREF interval per frame
+    wr(0x4400, 0x81);  // YUV422 input to the JPEG engine
+    wr(0x4404, 0x24);  // include the JPEG header
+    wr(0x4602, 0x04);  // mode-2 HREF line width: 1024 bytes
+    wr(0x4603, 0x00);
+    wr(0x4713, 0x02);  // compression mode 2: programmable HREF lines
     wr(0x4407, 10);    // high-quality JPEG; the existing arena is ample at 480x360
     jpeg_mode = true;
     orient();
@@ -568,41 +572,36 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
     pio_sm_set_enabled(pio, sm, true);
     state = CAM_BUSY;
 
-    // The CPU and PIO both wait for VSYNC low->high. The next falling edge
-    // ends the same frame; aborting on that edge leaves the DMA count exact.
-    bool started = wait_frames(1);
+    // Mode 2 emits one HREF pulse per compressed-data line. PIO concatenates
+    // those bytes into frame; stop as soon as the JPEG EOI marker is DMA-visible
+    // instead of guessing a compressed size or relying on a VSYNC phase.
+    size_t n = 0, scanned = 0, eoi = (size_t)-1;
     uint32_t t0 = millis();
-    while (started && gpio_get(PIN_CAM_VSYNC) && dma_channel_is_busy(dma_ch) &&
-           millis() - t0 < 1000) {}
-    const bool frame_end = started && !gpio_get(PIN_CAM_VSYNC);
-    const bool full = !dma_channel_is_busy(dma_ch);
-    uint32_t drain = micros();
-    while (frame_end && !full && !pio_sm_is_rx_fifo_empty(pio, sm) &&
-           micros() - drain < 10000) {}
-    const bool drained = pio_sm_is_rx_fifo_empty(pio, sm);
-    const size_t n = sizeof(frame) - dma_channel_get_trans_count(dma_ch);
+    while (millis() - t0 < 1000) {
+        n = sizeof(frame) - dma_channel_get_trans_count(dma_ch);
+        if (n > scanned + 1) {
+            size_t i = scanned ? scanned - 1 : 0;
+            for (; i + 1 < n; i++) {
+                if (frame[i] == 0xff && frame[i + 1] == 0xd9) { eoi = i; break; }
+            }
+            scanned = n;
+        }
+        if (eoi != (size_t)-1 || !dma_channel_is_busy(dma_ch)) break;
+        tight_loop_contents();
+    }
+    n = sizeof(frame) - dma_channel_get_trans_count(dma_ch);
     dma_channel_abort(dma_ch);
     dma_channel_acknowledge_irq0(dma_ch);
     pio_sm_set_enabled(pio, sm, false);
     pio_sm_clear_fifos(pio, sm);
     state = CAM_IDLE;
 
-    if (!frame_end || full || !drained || n < 4 || n > sizeof(frame)) {
-        restore_y8_mode();
-        snprintf(cam_err, sizeof(cam_err), "JPEG capture failed");
-        return nullptr;
-    }
-
-    size_t soi = (size_t)-1, eoi = (size_t)-1;
+    size_t soi = (size_t)-1;
     for (size_t i = 0; i + 1 < n && i < 64; i++)
         if (frame[i] == 0xff && frame[i + 1] == 0xd8) { soi = i; break; }
-    if (soi != (size_t)-1) {
-        for (size_t i = soi + 2; i + 1 < n; i++)
-            if (frame[i] == 0xff && frame[i + 1] == 0xd9) { eoi = i; break; }
-    }
-    if (soi == (size_t)-1 || eoi == (size_t)-1) {
+    if (soi == (size_t)-1 || eoi == (size_t)-1 || eoi < soi || eoi + 2 > n) {
         restore_y8_mode();
-        snprintf(cam_err, sizeof(cam_err), "JPEG markers missing");
+        snprintf(cam_err, sizeof(cam_err), "JPEG capture failed");
         return nullptr;
     }
     *size = eoi + 2 - soi;
