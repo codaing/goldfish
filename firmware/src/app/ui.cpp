@@ -2712,10 +2712,10 @@ static void haller_page_tick() {
 #endif
                 reserve = malloc(16 * 1024);
             if (reserve) {
-                for (int rows = 96; rows >= 32 && !pic.band.p; rows -= 16) {
-                    pic.band.n = (size_t)rows * pic.w;
-                    pic.band.p = (uint8_t *)alloc_aux(pic.band.n);
-                }
+                // A 32-row cache matches the 96-row latency on the tested pages,
+                // while returning 30 KiB to the LVGL pool.
+                pic.band.n = (size_t)32 * pic.w;
+                pic.band.p = (uint8_t *)alloc_aux(pic.band.n);
                 free(reserve);
             }
         }

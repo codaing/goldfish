@@ -110,7 +110,7 @@ def test_haller_reads_with_ui_scratch(tmp_path, monkeypatch, capfd):
 
     minimum, adaptive, baseline = (reports[name] for name in ("minimum", "adaptive", "baseline"))
     assert all(r["band_bytes"] == 16 * 480 for r in minimum), minimum
-    assert all(r["band_bytes"] > 16 * 480 for r in adaptive), adaptive
+    assert all(r["band_bytes"] == 32 * 480 for r in adaptive), adaptive
     assert all(r["band_bytes"] == b["band_bytes"] for r, b in zip(adaptive, baseline)), (adaptive, baseline)
     assert statistics.median(r["rows_decoded"] for r in adaptive) < statistics.median(
         r["rows_decoded"] for r in minimum
