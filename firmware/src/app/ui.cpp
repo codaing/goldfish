@@ -2689,7 +2689,19 @@ static void haller_page_tick() {
     haller_result *r = (haller_result *)alloc_aux(sizeof(haller_result));
     if (r) memset(r, 0, sizeof(*r));
     if (pic.rows) {
-        if (ui_scratch && r) {
+#ifdef SIM_X11
+        // Test-only fixed row-cache size for the memory/latency sweep.
+        const char *band_rows_env = getenv("SIM_HALLER_BAND_ROWS");
+        if (band_rows_env && *band_rows_env) {
+            char *end;
+            const long rows = strtol(band_rows_env, &end, 10);
+            if (!*end && rows >= 16 && rows <= 96) {
+                pic.band.n = (size_t)rows * pic.w;
+                pic.band.p = (uint8_t *)alloc_aux(pic.band.n);
+            }
+        }
+#endif
+        if (ui_scratch && r && !pic.band.p) {
             // The scratch block is in LVGL, so use otherwise idle C heap for
             // a much bigger row cache. Hold 16 KiB aside until selection is
             // done for libwally/fingerprint work, then return it. The old
