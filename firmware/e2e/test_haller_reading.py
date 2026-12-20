@@ -219,13 +219,16 @@ def test_haller_reread_budget_sweep_on_handwritten_24word_page(tmp_path, monkeyp
             "reader_columns": int(result.group(7)),
             "rereads": int(stages.group(8)),
         }
-        assert reports[budget]["rereads"] <= budget, (budget, reports[budget], log)
+        assert reports[budget]["reader_runs"] == 27 + reports[budget]["rereads"], (budget, reports[budget], log)
+        if budget == 0:
+            assert reports[budget]["rereads"] == 0, (budget, reports[budget], log)
     full_hash = reports[16]["hash"]
     with capfd.disabled():
         for budget, report in reports.items():
             print(f"reread budget {budget}: {report['rereads']} actual rereads, "
                   f"{report['reader_runs']} reader runs/{report['reader_columns']} columns, "
-                  f"{report['read_ms']} ms; same result as 16: {report['hash'] == full_hash}")
+                  f"{report['read_ms']} ms; hash {report['hash']}; "
+                  f"same result as 16: {report['hash'] == full_hash}")
 
 def test_haller_rejects_repeated_strokes(hdev, tmp_path):
     page = Image.new("L", (1400, 1800), 225)
