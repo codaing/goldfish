@@ -519,7 +519,7 @@ HW8_HOT static void conv_pool_row_c1(const hw8_layer *L, int win, int ph, int pw
  * The widened kernels can split a row between two cores by columns (both cores read the same weights block, which
  * stays in the shared flash cache). hw8_set_parallel gives the function that runs two jobs at once; each job writes
  * its own columns of the output row, so the results do not depend on the split. */
-static hw8_par_fn par_fn;
+static hw8_par_fn volatile par_fn;
 static void *par_ctx;
 
 void hw8_set_parallel(hw8_par_fn fn, void *ctx)
@@ -1333,4 +1333,54 @@ int hw8_reader_logits(const hw8_reader *r, const uint8_t *strip, int width, void
             out[(size_t)k * T + t] =
                 (float)engine_acc(0, dot8(a + (size_t)t * d, r->wo + (size_t)k * d, d)) * r->so[k] + r->bo[k];
     return T;
+}
+
+
+/* Two independent word strips, each with its own work and output buffers. The outer dispatch owns the two cores;
+   disable the reader's usual inner convolution split until both complete, then restore it. */
+typedef struct {
+    const hw8_reader *r;
+    const uint8_t *strip;
+    int width;
+    void *work;
+    size_t work_size;
+    float *out;
+    int frames;
+} hw8_reader_pair_job;
+
+static void job_reader_pair(void *p)
+{
+    hw8_reader_pair_job *j = p;
+    j->frames = hw8_reader_logits(j->r, j->strip, j->width, j->work, j->work_size, j->out);
+}
+
+int hw8_reader_logits_pair(const hw8_reader *r, const uint8_t *strip0, int width0, void *work0, size_t work_size0,
+                           float *out0, const uint8_t *strip1, int width1, void *work1, size_t work_size1,
+                           float *out1, int *frames1)
+{
+    if (!frames1)
+        return HW8_ERR_SIZE;
+    hw8_par_fn parallel = par_fn;
+    if (!parallel) {
+        const int f0 = hw8_reader_logits(r, strip0, width0, work0, work_size0, out0);
+        if (f0 <= 0)
+            return f0;
+        const int f1 = hw8_reader_logits(r, strip1, width1, work1, work_size1, out1);
+        if (f1 <= 0)
+            return f1;
+        *frames1 = f1;
+        return f0;
+    }
+    hw8_reader_pair_job a = {r, strip0, width0, work0, work_size0, out0, 0};
+    hw8_reader_pair_job b = {r, strip1, width1, work1, work_size1, out1, 0};
+    void *ctx = par_ctx;
+    par_fn = NULL;  /* each core runs one whole reader; no nested dispatch or shared workspace */
+    parallel(ctx, job_reader_pair, &a, &b);
+    par_fn = parallel;
+    if (a.frames <= 0)
+        return a.frames;
+    if (b.frames <= 0)
+        return b.frames;
+    *frames1 = b.frames;
+    return a.frames;
 }

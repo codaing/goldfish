@@ -325,6 +325,9 @@ _Static_assert(sizeof(hw_obox) <= 80, "hw_obox of HW_LEAN_SEARCH: 80 bytes");
  * exhausted (the memo is then emptied: call again) or for an invalid crop.
  */
 int hw_line_outputs(hw_ctx *ctx, const uint8_t *pixels, int w, int h, int scores, hw_line_memo **out);
+/* 0: both memo entries are ready, 1: use two ordinary reads, < 0: error. */
+int hw_line_outputs_pair(hw_ctx *ctx, const uint8_t *pixels0, int w0, int h0, const uint8_t *pixels1, int w1, int h1,
+                         hw_line_memo **out0, hw_line_memo **out1);
 
 /*
  * A memo entry is valid until the next call that may read a crop (the memo is a cache, emptied when exhausted).

@@ -22,6 +22,9 @@ size_t hw8_bench_detector_work(int height, int width);
 /* returns the frames (0 when off); `work`: the reader's work area given by the engine (`work_size` bytes, 4-byte
    aligned), or NULL for a buffer of the bench's own; -1 when the area given is too small or the run fails */
 int hw8_bench_reader_logits(const uint8_t *img, int width, float *out, void *work, size_t work_size);
+int hw8_bench_reader_logits_pair(const uint8_t *img0, int width0, float *out0, void *work0, size_t work_size0,
+                                 const uint8_t *img1, int width1, float *out1, void *work1, size_t work_size1,
+                                 int *frames1);
 /* The int8 weights blob given in memory (flash on a microcontroller), read in place, in place of HW8_MODEL: both
    networks replaced. 0, or -1 if it is not an int8 weights blob. Call before the first reading. */
 int hw8_bench_open(const void *blob, size_t size);

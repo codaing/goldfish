@@ -35,6 +35,16 @@ extern "C" int __wrap_hw8_bench_reader_logits(const uint8_t *img, int width, flo
     reader_columns += (unsigned)width;
     return __real_hw8_bench_reader_logits(img, width, out, work, size);
 }
+extern "C" int __real_hw8_bench_reader_logits_pair(const uint8_t *, int, float *, void *, size_t,
+                                                    const uint8_t *, int, float *, void *, size_t, int *);
+extern "C" int __wrap_hw8_bench_reader_logits_pair(const uint8_t *img0, int width0, float *out0, void *work0,
+                                                    size_t size0, const uint8_t *img1, int width1, float *out1,
+                                                    void *work1, size_t size1, int *frames1) {
+    reader_runs += 2;
+    reader_columns += (unsigned)(width0 + width1);
+    return __real_hw8_bench_reader_logits_pair(img0, width0, out0, work0, size0, img1, width1, out1, work1, size1,
+                                                frames1);
+}
 #endif
 static void haller_parallel(void *, void (*job)(void *), void *a, void *b) {
     ++split_jobs;

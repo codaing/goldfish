@@ -157,5 +157,7 @@ size_t hw8_reader_work_size(const hw8_reader *rdr, int width);
  * values of the engine's hw_network_logits. Returns the number of frames, or a negative HW8_ERR_*. */
 int hw8_reader_logits(const hw8_reader *rdr, const uint8_t *strip, int width, void *work, size_t work_size,
                       float *out);
-
-#endif
+/* Two independent strips with disjoint work/output buffers. Returns frames0 and writes frames1, or HW8_ERR_*. */
+int hw8_reader_logits_pair(const hw8_reader *rdr, const uint8_t *strip0, int width0, void *work0, size_t work_size0,
+                           float *out0, const uint8_t *strip1, int width1, void *work1, size_t work_size1,
+                           float *out1, int *frames1);

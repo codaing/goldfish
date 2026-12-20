@@ -160,7 +160,7 @@ static int ranked_compare(const void *x, const void *y, const void *context)
     return a < b ? -1 : (b < a ? 1 : 0);
 }
 
-/* the crop (k, variant) of the layout: 0 and its memo entry (ink or not), < 0 on error */
+/* The crop (k, variant) of the layout: 0 and its memo entry (ink or not), < 0 on error. */
 static int crop_memo(hw_ctx *ctx, const hw_layout *l, int k, int variant, hw_crop *crop, hw_line_memo **m)
 {
     const double *q = l->quads + ((size_t)variant * l->count + k) * 8;
@@ -183,23 +183,49 @@ static int crop_memo(hw_ctx *ctx, const hw_layout *l, int k, int variant, hw_cro
 #endif
 }
 
-/*
- * Reading of the crop (k, variant) with the penalty of the abbreviated forms: the `candidates` most likely words (ties
- * in word order), or the first `candidates` words with equal scores without ink. evidence: best abbreviated form less
- * best full word (NaN without ink).
- */
-static int read_word(hw_ctx *ctx, const hw_layout *l, int k, int variant, double penalty, hw_word_reading *out,
-                     double *evidence)
+/* Cut two crops on the calling core, then let the memo layer run their independent readers. */
+static int crop_memo_pair(hw_ctx *ctx, const hw_layout *l, int k0, int v0, int k1, int v1, hw_crop *crop0,
+                          hw_line_memo **m0, hw_crop *crop1, hw_line_memo **m1)
+{
+    const double *q0 = l->quads + ((size_t)v0 * l->count + k0) * 8;
+    const double *q1 = l->quads + ((size_t)v1 * l->count + k1) * 8;
+    uint8_t *mark = ctx->search.next;
+    int done = hw_crop_reduced(ctx, 1, q0, l->fill, &crop0->pixels, &crop0->h, &crop0->w);
+    if (done)
+        return done;
+    done = hw_crop_reduced(ctx, 1, q1, l->fill, &crop1->pixels, &crop1->h, &crop1->w);
+    if (done)
+        return done;
+    crop0->box = crop1->box = -1;
+    crop0->framed = crop1->framed = 0;
+#ifdef HW_RECUT_CROPS
+    /* board: pixels go back after memo preparation; only crop geometry is kept for a later recut. */
+    memcpy(crop0->quad, q0, sizeof crop0->quad);
+    memcpy(crop1->quad, q1, sizeof crop1->quad);
+    crop0->fill = crop1->fill = l->fill;
+    crop0->framed = crop1->framed = 2;
+#endif
+    const int r = hw_line_outputs_pair(ctx, crop0->pixels, crop0->w, crop0->h, crop1->pixels, crop1->w, crop1->h,
+                                       m0, m1);
+#ifdef HW_RECUT_CROPS
+    hw_recut_done(ctx, crop0, crop0->pixels);
+    hw_recut_done(ctx, crop1, crop1->pixels);
+    crop0->pixels = crop1->pixels = NULL;
+#else
+    if (r > 0)
+        hw_rewind(&ctx->search, mark);
+#endif
+    return r;
+}
+
+/* Read a prepared memo entry. raw_ready is set after both raw word-score arrays are retained. */
+static int read_word_finish(hw_ctx *ctx, const hw_layout *l, int k, int variant, double penalty, hw_crop *image,
+                            hw_line_memo *m, hw_word_reading *out, double *evidence, int raw_ready)
 {
     const hw_settings *s = ctx->s;
     const hw_engine *e = ctx->e;
     memset(out, 0, sizeof *out);
-    hw_line_memo *m;
-    hw_crop image;
-    memset(&image, 0, sizeof image);
-    if (crop_memo(ctx, l, k, variant, &image, &m))
-        return HW_FAIL;
-    hw_word_crop_put(&out->image, &image, l->quads + ((size_t)variant * l->count + k) * 8);
+    hw_word_crop_put(&out->image, image, l->quads + ((size_t)variant * l->count + k) * 8);
     const int cand = s->candidates < HW_CANDIDATES ? s->candidates : HW_CANDIDATES;
     *evidence = __builtin_nan("");
     if (!m->ink_width) {
@@ -209,45 +235,47 @@ static int read_word(hw_ctx *ctx, const hw_layout *l, int k, int variant, double
         return 0;
     }
     out->ink = 1;
-    int raw = word_raw(ctx, m);
-    if (raw == 1) {
-        /* the memo is a cache: emptied when exhausted, then the crop again */
-        hw_ctx_clear(ctx);
-#ifdef HW_RECUT_CROPS
-        uint8_t *px;
-        if (hw_recut(ctx, &image, &px))
-            return HW_FAIL;
-        const int got = hw_line_outputs(ctx, px, image.w, image.h, 0, &m);
-        hw_recut_done(ctx, &image, px);
-        if (got <= 0)
-            return HW_FAIL;
-#else
-        if (hw_line_outputs(ctx, image.pixels, image.w, image.h, 0, &m) <= 0)
-            return HW_FAIL;
-#endif
-        raw = word_raw(ctx, m);
+    if (!raw_ready) {
+        int raw = word_raw(ctx, m);
         if (raw == 1) {
-            /* the crop and the arrays do not fit the empty memo together: the entry without its pixels */
+            /* the memo is a cache: emptied when exhausted, then the crop again */
             hw_ctx_clear(ctx);
-            ctx->memo_bare = 1;
 #ifdef HW_RECUT_CROPS
-            if (hw_recut(ctx, &image, &px)) {
-                ctx->memo_bare = 0;
+            uint8_t *px;
+            if (hw_recut(ctx, image, &px))
                 return HW_FAIL;
-            }
-            const int again = hw_line_outputs(ctx, px, image.w, image.h, 0, &m);
-            hw_recut_done(ctx, &image, px);
+            const int got = hw_line_outputs(ctx, px, image->w, image->h, 0, &m);
+            hw_recut_done(ctx, image, px);
+            if (got <= 0)
+                return HW_FAIL;
 #else
-            const int again = hw_line_outputs(ctx, image.pixels, image.w, image.h, 0, &m);
-#endif
-            ctx->memo_bare = 0;
-            if (again <= 0)
+            if (hw_line_outputs(ctx, image->pixels, image->w, image->h, 0, &m) <= 0)
                 return HW_FAIL;
+#endif
             raw = word_raw(ctx, m);
+            if (raw == 1) {
+                /* the crop and the arrays do not fit the empty memo together: the entry without its pixels */
+                hw_ctx_clear(ctx);
+                ctx->memo_bare = 1;
+#ifdef HW_RECUT_CROPS
+                if (hw_recut(ctx, image, &px)) {
+                    ctx->memo_bare = 0;
+                    return HW_FAIL;
+                }
+                const int again = hw_line_outputs(ctx, px, image->w, image->h, 0, &m);
+                hw_recut_done(ctx, image, px);
+#else
+                const int again = hw_line_outputs(ctx, image->pixels, image->w, image->h, 0, &m);
+#endif
+                ctx->memo_bare = 0;
+                if (again <= 0)
+                    return HW_FAIL;
+                raw = word_raw(ctx, m);
+            }
         }
+        if (raw)
+            return HW_FAIL;
     }
-    if (raw)
-        return HW_FAIL;
     const int n = e->words;
     hw_arena a = hw_scratch(ctx);
     float *model = hw_take(&a, (size_t)n * sizeof(float)), *lead = hw_take(&a, (size_t)n * sizeof(float));
@@ -287,6 +315,58 @@ static int read_word(hw_ctx *ctx, const hw_layout *l, int k, int variant, double
     out->fit = (double)model[r[0].index] - hw_free_reading(lp, HW_NUM_CLASSES, m->frames, work);
     return 0;
 }
+
+/* Reading of one crop, including the ordinary fallback when the memo cache is full. */
+static int read_word(hw_ctx *ctx, const hw_layout *l, int k, int variant, double penalty, hw_word_reading *out,
+                     double *evidence)
+{
+    hw_line_memo *m;
+    hw_crop image;
+    memset(&image, 0, sizeof image);
+    if (crop_memo(ctx, l, k, variant, &image, &m))
+        return HW_FAIL;
+    return read_word_finish(ctx, l, k, variant, penalty, &image, m, out, evidence, 0);
+}
+
+/* Read two crops together when the memo can retain both; otherwise use the original sequential path. */
+static int read_word_pair(hw_ctx *ctx, const hw_layout *l, int k0, int v0, int k1, int v1, double penalty,
+                          hw_word_reading *out0, double *evidence0, hw_word_reading *out1, double *evidence1)
+{
+    hw_line_memo *m0, *m1;
+    hw_crop image0, image1;
+    memset(&image0, 0, sizeof image0);
+    memset(&image1, 0, sizeof image1);
+    const int pair = crop_memo_pair(ctx, l, k0, v0, k1, v1, &image0, &m0, &image1, &m1);
+    if (pair < 0)
+        return HW_FAIL;
+    if (pair > 0) {
+        if (read_word(ctx, l, k0, v0, penalty, out0, evidence0))
+            return HW_FAIL;
+        return read_word(ctx, l, k1, v1, penalty, out1, evidence1);
+    }
+    const int raw0 = m0->ink_width ? word_raw(ctx, m0) : 0;
+    if (raw0 == 1) {
+        hw_ctx_clear(ctx);
+        if (read_word(ctx, l, k0, v0, penalty, out0, evidence0))
+            return HW_FAIL;
+        return read_word(ctx, l, k1, v1, penalty, out1, evidence1);
+    }
+    if (raw0)
+        return HW_FAIL;
+    const int raw1 = m1->ink_width ? word_raw(ctx, m1) : 0;
+    if (raw1 == 1) {
+        hw_ctx_clear(ctx);
+        if (read_word(ctx, l, k0, v0, penalty, out0, evidence0))
+            return HW_FAIL;
+        return read_word(ctx, l, k1, v1, penalty, out1, evidence1);
+    }
+    if (raw1)
+        return HW_FAIL;
+    if (read_word_finish(ctx, l, k0, v0, penalty, &image0, m0, out0, evidence0, 1))
+        return HW_FAIL;
+    return read_word_finish(ctx, l, k1, v1, penalty, &image1, m1, out1, evidence1, 1);
+}
+
 
 /* ---------- probability of the best candidate, fusion of two readings ---------- */
 
@@ -537,14 +617,30 @@ static int read_layout(hw_ctx *ctx, const hw_layout *l, double min_seed_probabil
     if (!words || !evidence)
         return HW_FAIL;
     double penalty = s->abbreviation_penalty;
-    for (int k = 0; k < count; k++) {
-        stage_word(ctx, "words", k + 1, count);
-        if (read_word(ctx, l, k, 0, penalty, &words[k], &evidence[k]))
-            return HW_FAIL;
-        if (ctx->event)
-            ctx->event(ctx->user, HW_EVENT_WORD, l, k, &words[k]);
-        if (ctx->step)
-            ctx->step(ctx->user, s->word_cost);
+    for (int k = 0; k < count;) {
+        if (k + 1 < count) {
+            stage_word(ctx, "words", k + 1, count);
+            stage_word(ctx, "words", k + 2, count);
+            if (read_word_pair(ctx, l, k, 0, k + 1, 0, penalty, &words[k], &evidence[k], &words[k + 1],
+                               &evidence[k + 1]))
+                return HW_FAIL;
+            for (int j = 0; j < 2; j++) {
+                if (ctx->event)
+                    ctx->event(ctx->user, HW_EVENT_WORD, l, k + j, &words[k + j]);
+                if (ctx->step)
+                    ctx->step(ctx->user, s->word_cost);
+            }
+            k += 2;
+        } else {
+            stage_word(ctx, "words", k + 1, count);
+            if (read_word(ctx, l, k, 0, penalty, &words[k], &evidence[k]))
+                return HW_FAIL;
+            if (ctx->event)
+                ctx->event(ctx->user, HW_EVENT_WORD, l, k, &words[k]);
+            if (ctx->step)
+                ctx->step(ctx->user, s->word_cost);
+            k++;
+        }
     }
     /* a list read as abbreviated (abbreviation evidence on at least max(abbreviated_min_words, abbreviated_share *
        count) words): its words read again with abbreviated_page_penalty */
@@ -556,9 +652,18 @@ static int read_layout(hw_ctx *ctx, const hw_layout *l, double min_seed_probabil
                                                                                       : s->abbreviated_share * count;
         if (!(found < least)) {
             penalty = s->abbreviated_page_penalty;
-            for (int k = 0; k < count; k++)
-                if (read_word(ctx, l, k, 0, penalty, &words[k], &evidence[k]))
-                    return HW_FAIL;
+            for (int k = 0; k < count;) {
+                if (k + 1 < count) {
+                    if (read_word_pair(ctx, l, k, 0, k + 1, 0, penalty, &words[k], &evidence[k], &words[k + 1],
+                                       &evidence[k + 1]))
+                        return HW_FAIL;
+                    k += 2;
+                } else {
+                    if (read_word(ctx, l, k, 0, penalty, &words[k], &evidence[k]))
+                        return HW_FAIL;
+                    k++;
+                }
+            }
         }
     }
     hw_seed_reading reading;
@@ -598,13 +703,28 @@ static int read_layout(hw_ctx *ctx, const hw_layout *l, double min_seed_probabil
             hw_word_reading best, other;
             int have = 0;
             double best_tp = 0;
-            for (int v = 1; v < l->variants; v++) {
-                double ev;
-                if (read_word(ctx, l, k, v, penalty, &other, &ev))
-                    return HW_FAIL;
-                const double t = top_probability(ctx, &other);
-                if (!have || t > best_tp)
-                    best = other, best_tp = t, have = 1;
+            for (int v = 1; v < l->variants;) {
+                if (v + 1 < l->variants) {
+                    hw_word_reading other2;
+                    double ev, ev2;
+                    if (read_word_pair(ctx, l, k, v, k, v + 1, penalty, &other, &ev, &other2, &ev2))
+                        return HW_FAIL;
+                    double t = top_probability(ctx, &other);
+                    if (!have || t > best_tp)
+                        best = other, best_tp = t, have = 1;
+                    t = top_probability(ctx, &other2);
+                    if (!have || t > best_tp)
+                        best = other2, best_tp = t, have = 1;
+                    v += 2;
+                } else {
+                    double ev;
+                    if (read_word(ctx, l, k, v, penalty, &other, &ev))
+                        return HW_FAIL;
+                    const double t = top_probability(ctx, &other);
+                    if (!have || t > best_tp)
+                        best = other, best_tp = t, have = 1;
+                    v++;
+                }
             }
             if (ctx->step)
                 ctx->step(ctx->user, s->reread_cost);

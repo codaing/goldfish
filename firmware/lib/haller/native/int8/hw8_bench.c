@@ -334,3 +334,20 @@ int hw8_bench_reader_logits(const uint8_t *img, int width, float *out, void *wor
     }
     return T;
 }
+
+
+/* Concurrent word reads: both workspaces are supplied by the caller; nested layer splits are suppressed. */
+int hw8_bench_reader_logits_pair(const uint8_t *img0, int width0, float *out0, void *work0, size_t work_size0,
+                                 const uint8_t *img1, int width1, float *out1, void *work1, size_t work_size1,
+                                 int *frames1)
+{
+    load();
+    if (!use_rdr)
+        return 0;
+    if (!work0 || !work1 || work_size0 < hw8_reader_work_size(&rdr, width0)
+        || work_size1 < hw8_reader_work_size(&rdr, width1))
+        return -1;
+    const int frames0 = hw8_reader_logits_pair(&rdr, img0, width0, work0, work_size0, out0, img1, width1, work1,
+                                                work_size1, out1, frames1);
+    return frames0 > 0 ? frames0 : -1;
+}

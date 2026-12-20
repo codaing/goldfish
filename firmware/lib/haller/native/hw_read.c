@@ -294,9 +294,10 @@ hw_line_memo *hw_memo_find(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uin
     return NULL;
 }
 
-/* a new entry of the memo for the crop; copy 0: the pixels are not copied and the entry is never found again (an
-   entry too large for the empty memo: read without being kept, its outputs valid as those of any entry) */
-static int new_memo(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t hash, int copy, hw_line_memo **out)
+/* Prepare the crop's memo entry, including its ink strip and output buffer, but do not run the reader yet.
+   This keeps all arena allocation on the calling core. */
+static int new_memo_prepare(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t hash, int copy,
+                            hw_line_memo *out)
 {
     const hw_engine *e = ctx->e;
     if (ctx->memos >= HW_LINE_MEMOS)
@@ -313,7 +314,7 @@ static int new_memo(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t h
         memcpy(kept, pixels, (size_t)w * (size_t)h);
         m.pixels = kept;
     }
-    /* the ink map of the word */
+    /* The ink map is temporary; the retained strip and logits belong to the memo arena. */
     hw_arena a = hw_scratch(ctx);
     const size_t wsize = hw_word_work_size(w, h, &e->word);
 #ifdef HW_MEMORY_STATS
@@ -337,51 +338,105 @@ static int new_memo(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t h
         if (!m.ink || !m.log_probs)
             return -1;
         memcpy(m.ink, ink, (size_t)e->word.input_height * width);
-        /* the log-probabilities of the reader */
-        hw_arena b = hw_scratch(ctx);
-#if defined(HW_DETECTOR_ORIENT) && defined(HW8_BENCH)
-        /* board bench build: the scratch part holds the work of the int8 reader, as on the board; the reader of the
-           bench (int8 or int16) runs in its own buffer */
-        static void *own;   /* bench only: kept between calls, grown when needed */
-        static size_t own_size;
-        const size_t nsize = hw8_bench_reader_work(width) + 8;
-        void *nwork = hw_take(&b, nsize);
-#ifdef HW8_IN_PLACE
-        /* a device build: the int8 reader runs in that work (0: no int8 reader, the engine's own below) */
-        m.frames = nwork ? hw8_bench_reader_logits(m.ink, width, m.log_probs, nwork, nsize) : -1;
-        if (m.frames < 0)
-            return -1;
-        if (m.frames == 0) {
-#endif
-        const size_t need = hw_network_work_size(e->net, width) + 8;
-        if (need > own_size) {
-            free(own);
-            own = malloc(need);
-            own_size = own ? need : 0;
-        }
-        if (!nwork || !own)
-            return -1;
-        m.frames = hw_network_logits(e->net, m.ink, width, own, m.log_probs);
-#ifdef HW8_IN_PLACE
-        }
-#endif
-#else
-        void *nwork = hw_take(&b, hw_network_work_size(e->net, width) + 8);
-        if (!nwork)
-            return -1;
-        m.frames = hw_network_logits(e->net, m.ink, width, nwork, m.log_probs);
-#endif
-        if (m.frames != frames)
-            return -1;
-#ifdef HW_MEMORY_STATS
-        ctx->reader_runs++;   /* bench: the reader's runs and their columns (the time the memo saves) */
-        ctx->reader_columns += width;
-#endif
-        if (e->classes == HW_NUM_CLASSES)
-            hw_log_softmax(m.log_probs, frames);
-        else
-            hw_log_softmax_classes(m.log_probs, e->classes, frames);
     }
+    *out = m;
+    return 0;
+}
+
+static int memo_finish(hw_ctx *ctx, hw_line_memo *m, int frames)
+{
+    const int expected = m->ink_width / 4 > 1 ? m->ink_width / 4 : 1;
+    if (frames != expected)
+        return -1;
+    m->frames = frames;
+#ifdef HW_MEMORY_STATS
+    ctx->reader_runs++;
+    ctx->reader_columns += m->ink_width;
+#endif
+    if (ctx->e->classes == HW_NUM_CLASSES)
+        hw_log_softmax(m->log_probs, frames);
+    else
+        hw_log_softmax_classes(m->log_probs, ctx->e->classes, frames);
+    return 0;
+}
+
+/* Run one reader using the ordinary single-call workspace and existing inner-kernel splitting. */
+static int memo_read(hw_ctx *ctx, hw_line_memo *m)
+{
+    if (!m->ink_width)
+        return 0;
+    const hw_engine *e = ctx->e;
+    const int width = m->ink_width;
+    hw_arena b = hw_scratch(ctx);
+#if defined(HW_DETECTOR_ORIENT) && defined(HW8_BENCH)
+    static void *own;   /* bench only: kept between calls, grown when needed */
+    static size_t own_size;
+    const size_t nsize = hw8_bench_reader_work(width) + 8;
+    void *nwork = hw_take(&b, nsize);
+#ifdef HW8_IN_PLACE
+    /* A device build: 0 means the int8 reader is off, so use the engine's own reader. */
+    const int int8_frames = nwork ? hw8_bench_reader_logits(m->ink, width, m->log_probs, nwork, nsize) : -1;
+    if (int8_frames < 0)
+        return -1;
+    if (int8_frames > 0)
+        return memo_finish(ctx, m, int8_frames);
+#endif
+    const size_t need = hw_network_work_size(e->net, width) + 8;
+    if (need > own_size) {
+        free(own);
+        own = malloc(need);
+        own_size = own ? need : 0;
+    }
+    if (!nwork || !own)
+        return -1;
+    return memo_finish(ctx, m, hw_network_logits(e->net, m->ink, width, own, m->log_probs));
+#else
+    void *nwork = hw_take(&b, hw_network_work_size(e->net, width) + 8);
+    if (!nwork)
+        return -1;
+    return memo_finish(ctx, m, hw_network_logits(e->net, m->ink, width, nwork, m->log_probs));
+#endif
+}
+
+/* Two independent strips use separate work areas. If both do not fit, retain the ordinary single-reader path. */
+static int memo_read_pair(hw_ctx *ctx, hw_line_memo *a, hw_line_memo *b)
+{
+    if (!a->ink_width)
+        return memo_read(ctx, b);
+    if (!b->ink_width)
+        return memo_read(ctx, a);
+#if defined(HW_DETECTOR_ORIENT) && defined(HW8_BENCH) && defined(HW8_IN_PLACE)
+    const size_t n0 = hw8_bench_reader_work(a->ink_width);
+    const size_t n1 = hw8_bench_reader_work(b->ink_width);
+    if (n0 && n1) {
+        hw_arena work = hw_scratch(ctx);
+        void *w0 = hw_take(&work, n0 + 8);
+        void *w1 = hw_take(&work, n1 + 8);
+        if (!work.failed) {
+            int frames1 = 0;
+            const int frames0 = hw8_bench_reader_logits_pair(a->ink, a->ink_width, a->log_probs, w0, n0 + 8,
+                                                              b->ink, b->ink_width, b->log_probs, w1, n1 + 8,
+                                                              &frames1);
+            if (frames0 < 0)
+                return -1;
+            if (frames0 > 0) {
+                if (memo_finish(ctx, a, frames0) || memo_finish(ctx, b, frames1))
+                    return -1;
+                return 0;
+            }
+        }
+    }
+#endif
+    /* The pair did not fit, or the int8 reader is disabled: reuse one workspace at a time. */
+    return memo_read(ctx, a) || memo_read(ctx, b) ? -1 : 0;
+}
+
+/* A new entry of the memo for the crop; copy 0: pixels are not copied and the entry is never found again. */
+static int new_memo(hw_ctx *ctx, const uint8_t *pixels, int w, int h, uint64_t hash, int copy, hw_line_memo **out)
+{
+    hw_line_memo m;
+    if (new_memo_prepare(ctx, pixels, w, h, hash, copy, &m) || memo_read(ctx, &m))
+        return -1;
     ctx->memo[ctx->memos] = m;
     *out = &ctx->memo[ctx->memos++];
     return 0;
@@ -428,6 +483,48 @@ int hw_line_outputs(hw_ctx *ctx, const uint8_t *pixels, int w, int h, int scores
         m->scores = sc;
     }
     return 1;
+}
+
+/*
+ * Prepare two independent word crops and run their readers together. Return 1 when the caller should use
+ * two ordinary read_word calls instead (a cache hit, a full memo, or insufficient room for both decoders).
+ */
+int hw_line_outputs_pair(hw_ctx *ctx, const uint8_t *pixels0, int w0, int h0, const uint8_t *pixels1, int w1, int h1,
+                         hw_line_memo **out0, hw_line_memo **out1)
+{
+    if (w0 <= 0 || h0 <= 0 || !pixels0 || w1 <= 0 || h1 <= 0 || !pixels1 || !ctx->memo)
+        return -1;
+#if defined(HW_DETECTOR_ORIENT) && defined(HW8_BENCH) && defined(HW8_IN_PLACE)
+    if (ctx->memo_bare || ctx->memos + 2 > HW_LINE_MEMOS)
+        return 1;
+    const uint64_t hash0 = hw_crop_hash(pixels0, w0, h0), hash1 = hw_crop_hash(pixels1, w1, h1);
+    if (hw_memo_find(ctx, pixels0, w0, h0, hash0) || hw_memo_find(ctx, pixels1, w1, h1, hash1))
+        return 1;
+    hw_line_memo a, b;
+    if (new_memo_prepare(ctx, pixels0, w0, h0, hash0, 1, &a)
+        || new_memo_prepare(ctx, pixels1, w1, h1, hash1, 1, &b)) {
+        hw_ctx_clear(ctx);
+        return 1;
+    }
+    /* word_raw retains full and abbreviated score arrays in the memo arena: reserve both before starting either read. */
+    const size_t raw_bytes = (size_t)2 * ctx->e->words * sizeof(float);
+    const size_t reserve = raw_bytes * (a.ink_width > 0) + raw_bytes * (b.ink_width > 0);
+    if (ctx->arena.left < reserve) {
+        hw_ctx_clear(ctx);
+        return 1;
+    }
+    if (memo_read_pair(ctx, &a, &b))
+        return -1;
+    ctx->memo[ctx->memos] = a;
+    *out0 = &ctx->memo[ctx->memos++];
+    ctx->memo[ctx->memos] = b;
+    *out1 = &ctx->memo[ctx->memos++];
+    return 0;
+#else
+    (void)out0;
+    (void)out1;
+    return 1;
+#endif
 }
 
 /*

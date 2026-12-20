@@ -97,5 +97,41 @@ int main(int argc, char **argv)
         free(strip), free(rw), free(out);
     }
     printf("detector+reader hash %016llx\n", (unsigned long long)hash);
+    {
+        const int w0 = 104, w1 = 112;
+        const size_t n0 = hw8_reader_work_size(&rdr, w0), n1 = hw8_reader_work_size(&rdr, w1);
+        const int t0 = hw8_reader_frames(w0), t1 = hw8_reader_frames(w1);
+        uint8_t *s0 = malloc((size_t)HW8_STRIP_HEIGHT * w0), *s1 = malloc((size_t)HW8_STRIP_HEIGHT * w1);
+        void *work0 = malloc(n0), *work1 = malloc(n1);
+        float *ref0 = malloc(sizeof(float) * (size_t)rdr.classes * t0);
+        float *ref1 = malloc(sizeof(float) * (size_t)rdr.classes * t1);
+        float *out0 = malloc(sizeof(float) * (size_t)rdr.classes * t0);
+        float *out1 = malloc(sizeof(float) * (size_t)rdr.classes * t1);
+        if (!s0 || !s1 || !work0 || !work1 || !ref0 || !ref1 || !out0 || !out1)
+            return 6;
+        for (int i = 0; i < HW8_STRIP_HEIGHT * w0; i++)
+            s0[i] = (uint8_t)next();
+        for (int i = 0; i < HW8_STRIP_HEIGHT * w1; i++)
+            s1[i] = (uint8_t)next();
+        hw8_set_parallel(NULL, NULL);
+        if (hw8_reader_logits(&rdr, s0, w0, work0, n0, ref0) != t0
+            || hw8_reader_logits(&rdr, s1, w1, work1, n1, ref1) != t1)
+            return 7;
+        const int split = argc > 4 && !strcmp(argv[4], "split");
+        if (split)
+            hw8_set_parallel(two_jobs, &splits);
+        const long before = splits;
+        int pair_frames1 = 0;
+        const int pair_frames0 = hw8_reader_logits_pair(&rdr, s0, w0, work0, n0, out0, s1, w1, work1, n1, out1,
+                                                        &pair_frames1);
+        if (pair_frames0 != t0 || pair_frames1 != t1
+            || memcmp(ref0, out0, sizeof(float) * (size_t)rdr.classes * t0)
+            || memcmp(ref1, out1, sizeof(float) * (size_t)rdr.classes * t1))
+            return 8;
+        if (split && splits != before + 1)
+            return 9;
+        hw8_set_parallel(NULL, NULL);
+        free(s0), free(s1), free(work0), free(work1), free(ref0), free(ref1), free(out0), free(out1);
+    }
     return 0;
 }
