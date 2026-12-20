@@ -495,31 +495,39 @@ int hw_line_outputs_pair(hw_ctx *ctx, const uint8_t *pixels0, int w0, int h0, co
     if (w0 <= 0 || h0 <= 0 || !pixels0 || w1 <= 0 || h1 <= 0 || !pixels1 || !out0 || !out1 || !ctx->memo)
         return -1;
 #if defined(HW_DETECTOR_ORIENT) && defined(HW8_BENCH) && defined(HW8_IN_PLACE)
-    if (ctx->memo_bare || ctx->memos + 2 > HW_LINE_MEMOS)
+    if (ctx->memo_bare)
         return 1;
     const uint64_t hash0 = hw_crop_hash(pixels0, w0, h0), hash1 = hw_crop_hash(pixels1, w1, h1);
     if (hw_memo_find(ctx, pixels0, w0, h0, hash0) || hw_memo_find(ctx, pixels1, w1, h1, hash1))
         return 1;
-    hw_line_memo a, b;
-    if (new_memo_prepare(ctx, pixels0, w0, h0, hash0, 1, &a)
-        || new_memo_prepare(ctx, pixels1, w1, h1, hash1, 1, &b)) {
-        hw_ctx_clear(ctx);
-        return 1;
+    /* Old memo entries are only a cache: if they prevent a pair from fitting, discard them and retry once. */
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (ctx->memos + 2 > HW_LINE_MEMOS) {
+            hw_ctx_clear(ctx);
+            continue;
+        }
+        hw_line_memo a, b;
+        if (new_memo_prepare(ctx, pixels0, w0, h0, hash0, 1, &a)
+            || new_memo_prepare(ctx, pixels1, w1, h1, hash1, 1, &b)) {
+            hw_ctx_clear(ctx);
+            continue;
+        }
+        /* word_raw retains full and abbreviated score arrays in the memo arena: reserve both before either read. */
+        const size_t raw_bytes = (size_t)2 * ctx->e->words * sizeof(float);
+        const size_t reserve = raw_bytes * (a.ink_width > 0) + raw_bytes * (b.ink_width > 0);
+        if (ctx->arena.left < reserve) {
+            hw_ctx_clear(ctx);
+            continue;
+        }
+        if (memo_read_pair(ctx, &a, &b))
+            return -1;
+        ctx->memo[ctx->memos] = a;
+        *out0 = &ctx->memo[ctx->memos++];
+        ctx->memo[ctx->memos] = b;
+        *out1 = &ctx->memo[ctx->memos++];
+        return 0;
     }
-    /* word_raw retains full and abbreviated score arrays in the memo arena: reserve both before starting either read. */
-    const size_t raw_bytes = (size_t)2 * ctx->e->words * sizeof(float);
-    const size_t reserve = raw_bytes * (a.ink_width > 0) + raw_bytes * (b.ink_width > 0);
-    if (ctx->arena.left < reserve) {
-        hw_ctx_clear(ctx);
-        return 1;
-    }
-    if (memo_read_pair(ctx, &a, &b))
-        return -1;
-    ctx->memo[ctx->memos] = a;
-    *out0 = &ctx->memo[ctx->memos++];
-    ctx->memo[ctx->memos] = b;
-    *out1 = &ctx->memo[ctx->memos++];
-    return 0;
+    return 1;
 #else
     (void)out0;
     (void)out1;

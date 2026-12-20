@@ -189,7 +189,9 @@ static int crop_memo_pair(hw_ctx *ctx, const hw_layout *l, int k0, int v0, int k
 {
     const double *q0 = l->quads + ((size_t)v0 * l->count + k0) * 8;
     const double *q1 = l->quads + ((size_t)v1 * l->count + k1) * 8;
+#ifndef HW_RECUT_CROPS
     uint8_t *mark = ctx->search.next;
+#endif
     int done = hw_crop_reduced(ctx, 1, q0, l->fill, &crop0->pixels, &crop0->h, &crop0->w);
     if (done)
         return done;
