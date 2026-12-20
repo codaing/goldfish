@@ -636,11 +636,26 @@ static int read_layout(hw_ctx *ctx, const hw_layout *l, double min_seed_probabil
 #ifdef HW_LEAN_SEARCH
     ctx->analysis_keep = 0;   /* the pool made: no later step reads an analysis state */
 #endif
-    /* Number OCR only resolves an ambiguity between multiple surviving seed orders. If checksum analysis
-       leaves exactly one order, reading line numbers cannot change the selected order. */
-    int plausible_orders = 0;
-    for (int o = 0; o < l->orders.n; o++)
+    /* Number OCR only resolves an ambiguity between surviving seed orders. A unique valid checksum result
+       wins without line-number OCR; if only one order is plausible, numbers cannot change the selected order. */
+    int plausible_orders = 0, valid_orders = 0, valid_order = -1;
+    for (int o = 0; o < l->orders.n; o++) {
         plausible_orders += readings[o].analysis.status != 0;
+        if (readings[o].analysis.status == 2)
+            valid_orders++, valid_order = o;
+    }
+    if (valid_orders == 1) {
+        *out = readings[valid_order];
+        in_order(words, out);
+#ifndef HW_LEAN_SEARCH
+        if (!out->analysis.state
+            && hw_analyze(ctx, out->words, count, out->doubtful, out->min_seed_probability, &out->analysis))
+            return HW_FAIL;
+#endif
+        if (plausible && is_plausible(ctx, &out->analysis) && plausible->n < HW_PLAUSIBLE)
+            plausible->seed[plausible->n++] = out->analysis.mnemonic;
+        return 0;
+    }
     if (plausible_orders > 1) {
         stage_word(ctx, "order", -1, -1);
         const int o = numbered_order(ctx, l);
