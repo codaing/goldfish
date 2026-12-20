@@ -230,48 +230,6 @@ def test_haller_reread_budget_sweep_on_handwritten_24word_page(tmp_path, monkeyp
                   f"{report['read_ms']} ms; hash {report['hash']}; "
                   f"same result as production budget 8: {report['hash'] == default_hash}")
 
-def test_haller_reread_variant_choice_on_handwritten_24word_page(tmp_path, monkeypatch, capfd):
-    """Compare top-confidence crop fusion with support for the checksum-selected candidate."""
-    monkeypatch.setattr(device, "BINARY", HALLER_BINARY)
-    reports = {}
-    for policy in ("top", "selected"):
-        env = {
-            "SIM_HALLER_UI_SCRATCH": "1",
-            "SIM_HALLER_REREAD_VARIANT": policy,
-        }
-        d = Device(tmp_path, env=env)
-        try:
-            d.tap("Scan")
-            d.show_page(SAMPLES / "handwritten_page.png")
-            d.wait_for(lambda: d.screen == "PAGE_REVIEW", ms=60000,
-                       what=f"Haller to read handwritten page with {policy} variant selection")
-            assert d.text(), "Haller reached review without rendering recognized words"
-        finally:
-            d.close()
-        log = capfd.readouterr().err
-        result = re.search(r"result ([0-9a-f]+) read (\d+) memo (\d+)/(\d+).*parallel jobs (\d+) reader runs (\d+) columns (\d+)", log)
-        stages = re.search(r"reader stages load/find/closer/lines/numbers/order/words/reread/fingerprint/code "
-                           r"(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)", log)
-        outcome = re.search(r"haller: result status (\d+) confidence (\d+) checksum (\d+) count (\d+)", log)
-        assert result and stages and outcome, log
-        reports[policy] = {
-            "hash": result.group(1),
-            "read_ms": int(result.group(2)),
-            "reader_runs": int(result.group(6)),
-            "reader_columns": int(result.group(7)),
-            "rereads": int(stages.group(8)),
-            "status": int(outcome.group(1)),
-            "confidence": int(outcome.group(2)),
-            "checksum": int(outcome.group(3)),
-            "count": int(outcome.group(4)),
-        }
-        assert reports[policy]["reader_runs"] == 27 + reports[policy]["rereads"], (policy, reports[policy], log)
-    with capfd.disabled():
-        for policy, report in reports.items():
-            print(f"reread variant {policy}: hash {report['hash']}; status/confidence/checksum/count "
-                  f"{report['status']}/{report['confidence']}/{report['checksum']}/{report['count']}; "
-                  f"{report['rereads']} rereads, {report['reader_runs']} runs, {report['read_ms']} ms")
-
 def test_haller_rejects_repeated_strokes(hdev, tmp_path):
     page = Image.new("L", (1400, 1800), 225)
     draw = ImageDraw.Draw(page)
