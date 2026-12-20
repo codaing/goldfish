@@ -511,9 +511,9 @@ static bool wait_frames(int n) {
     return true;
 }
 
-// Capture one complete OV5640 JPEG frame into the camera's existing frame
-// arena. JPEG mode 1 presents the compressed frame as one HREF interval with
-// gated PCLK, so the existing PIO byte sampler can DMA it without a copy.
+// Capture one complete OV5640 JPEG frame into the spare camera-frame tail.
+// JPEG mode 2 presents the compressed stream as HREF pulses; the existing PIO
+// byte sampler concatenates their valid bytes into one DMA buffer.
 const uint8_t *platform_camera_jpeg(size_t *size) {
     if (size) *size = 0;
 #ifndef HALLER_CAMERA_JPEG
@@ -578,7 +578,7 @@ const uint8_t *platform_camera_jpeg(size_t *size) {
     state = CAM_BUSY;
 
     // Mode 2 emits one HREF pulse per compressed-data line. PIO concatenates
-    // those bytes into frame; stop as soon as the JPEG EOI marker is DMA-visible
+    // those bytes into jpeg_buf; stop as soon as the JPEG EOI marker is DMA-visible
     // instead of guessing a compressed size or relying on a VSYNC phase.
     size_t n = 0, scanned = 0, eoi = (size_t)-1;
     uint32_t t0 = millis();
