@@ -15,10 +15,6 @@ int hw8_bench_detector_maps_rows(int (*rows)(void *, int, int, int, uint8_t *), 
 int hw8_bench_detector_run_rows(int (*rows)(void *, int, int, int, uint8_t *), void *ctx, int height, int width,
                                 void (*maps)(void *, int, int, const float *), void *mctx, void *work,
                                 size_t work_size);
-/* Same immutable resampled image in both passes: temporary disjoint loan. */
-int hw8_bench_detector_run_rows_cached(int (*rows)(void *, int, int, int, uint8_t *), void *ctx, int height, int width,
-                                      void (*maps)(void *, int, int, const float *), void *mctx, void *work,
-                                      size_t work_size, void *cache, size_t cache_size);
 /* the student's height map (map `channel` of n values) times HW8_HEIGHT_MUL; 0 when off */
 int hw8_bench_height_mul(float *maps, int channel, size_t n);
 /* bytes of work of the int8 detector (or student) for this input; 0 when off */

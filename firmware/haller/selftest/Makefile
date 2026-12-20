@@ -35,8 +35,3 @@ $(OUT)/selftest_m33.elf: m33_main.c selftest.c selftest.h ../../src/haller_selft
 clean:
 	rm -rf $(OUT)
 
-cache: $(OUT)/cache_test
-$(OUT)/cache_test: cache_test.c $(NATIVE)/hw8.c $(NATIVE)/hw8.h
-	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) $(HOT) -o $@ cache_test.c $(NATIVE)/hw8.c
-.PHONY: cache

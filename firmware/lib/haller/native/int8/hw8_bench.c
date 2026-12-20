@@ -266,8 +266,8 @@ static void device_maps(void *ctx, int row, int channel, const float *values)
     c->maps(c->maps_ctx, row, channel, values);
 }
 
-int hw8_bench_detector_run_rows_cached(hw8_rows_fn rows, void *ctx, int height, int width, hw8_maps_fn maps,
-                                       void *mctx, void *work, size_t work_size, void *cache, size_t cache_size)
+int hw8_bench_detector_run_rows(hw8_rows_fn rows, void *ctx, int height, int width, hw8_maps_fn maps, void *mctx,
+                                void *work, size_t work_size)
 {
     load();
     if (use_student || !use_det)
@@ -277,16 +277,9 @@ int hw8_bench_detector_run_rows_cached(hw8_rows_fn rows, void *ctx, int height, 
     const size_t need = hw8_detector_work_size(&det, height, width, NULL);
     device_ctx c = {rows, ctx, maps, mctx};
     if (!need || !work || work_size < need
-        || hw8_detector_run_cached(&det, height, width, device_rows, device_maps, &c, work, work_size,
-                                   cache, cache_size))
+        || hw8_detector_run(&det, height, width, device_rows, device_maps, &c, work, work_size))
         return -1;
     return 1;
-}
-
-int hw8_bench_detector_run_rows(hw8_rows_fn rows, void *ctx, int height, int width, hw8_maps_fn maps, void *mctx,
-                                void *work, size_t work_size)
-{
-    return hw8_bench_detector_run_rows_cached(rows, ctx, height, width, maps, mctx, work, work_size, NULL, 0);
 }
 
 int hw8_bench_detector_maps_rows(hw8_rows_fn rows, void *ctx, int height, int width, float *out)

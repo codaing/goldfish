@@ -45,18 +45,7 @@ and its memory floors; their physical-device speedup still needs measuring. Wher
   the small Goldfish patch annotates the kernel directly; `heap_check.py` still verifies the SRAM placement,
   512-byte kernel limit and 256-byte spare-heap margin. The JPEG lookup remains just two decoder configuration
   constants, not a separate decoder.
-- **Remove repeated detector work**: both detector passes use the same immutable JPEG/resampled input on Goldfish
-  (the general engine can also accept two different captures, which stays uncached). The free tail of the
-  word memo temporarily holds raw e3 then e2 activation rows from pass 1, in order of compute saved per byte.
-  Only whole rows are kept; the original row dependency schedule stays intact and all misses run normally.
-  No compression, additional heap, smaller row cache, reduced search or discarded live memo entries.
-  The borrowed prefix is cleared on success and failure before word recognition. When paired convolution
-  inputs point to the exact same data, the shared contribution is computed once for both outputs; padding
-  with two zero pointers skips the whole segment. No approximate sparsity or pruning. The upstream tree ID and
-  Goldfish's deliberately patched tree ID are both recorded in `lib/haller/SOURCE`; re-vendoring requires
-  reapplying the small local patch. Native fixed hashes must still match, and cache tests compare same-photo
-  raw map hashes and row callbacks in both orientations, including undersized loans and failure/wipe cases.
-  Actual board timing for these changes must be measured.
+- **Rejected detector-cache experiment**: a same-image intermediate activation cache and an identical-input convolution shortcut were tested on the 3.5-inch board. They measured 23 s total (find/words/check 13/9/0 s, JPEG 1 s, 70 KiB memo), versus the preceding 22 s baseline (13/8/0 s, JPEG 1 s, 68 KiB memo). With no measurable detector-stage gain and extra implementation and memory complexity, both experiments were removed. The direct SRAM annotation for `wide_2xg` remains; fixed network hashes and the SRAM placement check are retained.
 - **Memory** (measured with the engine's memory counters on my test sets, and in the simulator): Haller needs no
   memory of its own. During a reading it borrows three blocks that Goldfish does not use at that time, and wipes them
   before it gives them back:

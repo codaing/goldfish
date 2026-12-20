@@ -330,28 +330,6 @@ HW8_MAC_HOT static void wide_2xg(const seg *sg, int n, const uint32_t *w, int32_
     for (const seg *end = sg + n; sg < end; sg++) {
         const uint8_t *x = sg->x, *y = sg->y;
         const int q = sg->q;
-#if HW8_GROUP == 2
-        /* Identical input addresses occur in the decoder's nearest-neighbour
-         * skip connections and at padding. Compute the shared contribution
-         * once, not twice. No branch on individual nonzero activations. */
-        if (x == y) {
-            if (x == (const uint8_t *)ZEROS) {
-                w += 4 * q;
-                continue;
-            }
-            int32_t u0 = 0, u1 = 0;
-            for (int i = 0; i < q; i++, x += 4, w += 4) {
-                const uint32_t v = ld32(x), lo = WIDE_LO(v), hi = WIDE_HI(v);
-                MAC2(u0, lo, w[0]), MAC2(u0, hi, w[1]);
-                MAC2(u1, lo, w[2]), MAC2(u1, hi, w[3]);
-            }
-            a0 = (int32_t)((uint32_t)a0 + (uint32_t)u0);
-            b0 = (int32_t)((uint32_t)b0 + (uint32_t)u0);
-            a1 = (int32_t)((uint32_t)a1 + (uint32_t)u1);
-            b1 = (int32_t)((uint32_t)b1 + (uint32_t)u1);
-            continue;
-        }
-#endif
 #if HW8_GROUP == 2 && !defined(HW_GENERIC) && defined(__ARM_FEATURE_DSP) && defined(__thumb2__)
         /* per four channels: 2 activation loads, 2 weight pair loads, 4 widenings, 8 SMLAD, no spilled register */
         const uint32_t *wend = w + 4 * q;
@@ -686,10 +664,6 @@ typedef struct {
     int32_t *sum, *best;
     int max_o;       /* output channels of the widest layer */
     long long macs;
-    /* Goldfish: optional raw e2/e3 prefix rows from pass 1 (same photo).
-     * These are outside work, borrowed from the unused word-memo tail. */
-    uint8_t *cache[2];
-    int cached_rows[2];
 } run;
 
 static size_t row_bytes(const tensor *T)
@@ -746,19 +720,7 @@ static void layer_row(run *R, int i, int r, int ti)
     if (R->plan)
         return;
     uint8_t *out = T->buf + (size_t)(r % T->ring) * row_bytes(T);
-    /* Keep the original dependency/ring schedule in both passes. Only
-     * replace the convolution, so even partial caches cannot change row
-     * lifetimes or cause us to miss image-source errors. */
-    uint8_t *cached = NULL;
-    if (i >= 1 && i <= 2 && r < R->cached_rows[i - 1])
-        cached = R->cache[i - 1] + (size_t)r * row_bytes(T);
-    if (cached && R->pass == 2) {
-        memcpy(out, cached, row_bytes(T));
-    } else {
-        conv_pool_row(L, A->ch, B ? B->ch : 0, A->cols, p, p, D->dil, ra, rb, out, R->sum, R->best);
-        if (cached && R->pass == 1)
-            memcpy(cached, out, row_bytes(T));
-    }
+    conv_pool_row(L, A->ch, B ? B->ch : 0, A->cols, p, p, D->dil, ra, rb, out, R->sum, R->best);
 }
 
 /* computes the rows of tensor ti up to `upto` (those it does not have yet) */
@@ -976,8 +938,8 @@ static void place_rings(run *R, const hw8_det_sizes *s, int p, uint8_t *area)
     }
 }
 
-int hw8_detector_run_cached(const hw8_detector *det, int height, int width, hw8_rows_fn rows, hw8_maps_fn maps,
-                            void *ctx, void *work, size_t work_size, void *cache, size_t cache_size)
+int hw8_detector_run(const hw8_detector *det, int height, int width, hw8_rows_fn rows, hw8_maps_fn maps, void *ctx,
+                     void *work, size_t work_size)
 {
     run R;
     hw8_det_sizes s;
@@ -986,22 +948,6 @@ int hw8_detector_run_cached(const hw8_detector *det, int height, int width, hw8_
         return e;
     if (!work || ((uintptr_t)work & 3) || work_size < s.total || !rows || !maps)
         return HW8_ERR_SIZE;
-    /* e3 has the higher compute cost per byte; use remaining space for
-     * e2. Cache only whole rows, with no allocations or compression. */
-    uint8_t *loan = cache;
-    size_t used = 0;
-    if (loan) {
-        for (int i = 2; i >= 1; i--) {
-            tensor *T = &R.t[i + 1];
-            const size_t bytes = row_bytes(T);
-            size_t count = bytes ? (cache_size - used) / bytes : 0;
-            if (count > (size_t)T->rows)
-                count = (size_t)T->rows;
-            R.cache[i - 1] = loan + used;
-            R.cached_rows[i - 1] = (int)count;
-            used += count * bytes;
-        }
-    }
     uint8_t *w = work;
     R.t[D4].buf = w;
     R.t[D4].ring = R.t[D4].rows;
@@ -1015,22 +961,11 @@ int hw8_detector_run_cached(const hw8_detector *det, int height, int width, hw8_
     R.ctx = ctx;
     place_rings(&R, &s, 0, w);
     pass1(&R);
-    if (!R.failed) {
-        place_rings(&R, &s, 1, w);
-        pass2(&R, maps, ctx, row);
-    }
-    /* Return the entire borrowed prefix cleared, including on a camera
-     * error. Volatile stores keep the wipe from being optimized away. */
-    volatile uint8_t *wipe = loan;
-    for (size_t i = 0; i < used; i++)
-        wipe[i] = 0;
+    if (R.failed)
+        return R.failed;
+    place_rings(&R, &s, 1, w);
+    pass2(&R, maps, ctx, row);
     return R.failed ? R.failed : HW8_OK;
-}
-
-int hw8_detector_run(const hw8_detector *det, int height, int width, hw8_rows_fn rows, hw8_maps_fn maps, void *ctx,
-                     void *work, size_t work_size)
-{
-    return hw8_detector_run_cached(det, height, width, rows, maps, ctx, work, work_size, NULL, 0);
 }
 
 /* ---------- student detector (one pass) ---------- */
