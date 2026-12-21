@@ -225,3 +225,17 @@ checks the actual generated engine using the pinned weights at 288x224 and
 reference hashes must be unchanged. Wall-clock improvement and final SRAM
 margin must still be measured on hardware; the estimates in the optimization
 proposal are not measurements.
+
+
+The next experiment caches the **resampled** detector input while computing
+its median, not the camera JPEG. The high-level detector's row source is a
+single immutable photo. If the cache fits beyond the allocated map store,
+it borrows that search space; if not, it borrows the unused tail of the memo
+arena. In the latter case the memo allocations themselves are unchanged.
+When neither fits, the original three resampling passes are used. The cached
+photo is wiped immediately after detection and tracked by the arena's
+high-water mark for the normal reading cleanup. The resampler's scratch is
+reusable while the cached rows are supplied to the two detector passes.
+`haller/tests/test_input_cache.py` checks both arenas, exact-size fallback,
+padding and byte-identical streamed/cached rows, with a real row source.
+The generated overlays also build in `sim_haller` for end-to-end coverage.

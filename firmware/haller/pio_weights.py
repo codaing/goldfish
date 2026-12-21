@@ -32,17 +32,22 @@ if env.subst("$PIOENV") == "haller_selftest":  # noqa: F821
     env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
 
 # Keep the upstream vendor tree intact. The 3.5-inch experiment uses an
-# explicit generated overlay, tested with the same pinned model on the host.
-if env.subst("$PIOENV") in ("rp2350_touch_lcd_3_5", "rp2350_touch_lcd_3_5_profile"):  # noqa: F821
-    original = firmware / "lib" / "haller" / "native" / "int8" / "hw8.c"
-    generated = out / "batch" / "hw8.c"
-    subprocess.run([sys.executable, str(firmware / "haller" / "hw8_batch.py"),
-                    str(generated)], check=True)
+# explicit generated overlay, also used by sim_haller for end-to-end tests.
+if env.subst("$PIOENV") in ("rp2350_touch_lcd_3_5", "rp2350_touch_lcd_3_5_profile", "sim_haller"):  # noqa: F821
+    native = firmware / "lib" / "haller" / "native"
+    overlays = {"int8/hw8.c": "hw8_batch.py", "hw_search.c": "hw8_input_cache.py"}
+    for source, script_name in overlays.items():
+        subprocess.run([sys.executable, str(firmware / "haller" / script_name),
+                        str(out / "batch" / source)], check=True)
 
     def batch_hw8(build_env, node):
-        if node.name == "hw8.c" and Path(node.srcnode().get_abspath()).resolve() == original.resolve():
-            print("Haller experiment: block-major reader and staged detector Pass 1")
-            return build_env.File(str(generated))
+        if node.name not in ("hw8.c", "hw_search.c"):
+            return node
+        source = Path(node.srcnode().get_abspath()).resolve()
+        for relative in overlays:
+            if source == (native / relative).resolve():
+                print("Haller experiment: " + relative)
+                return build_env.File(str(out / "batch" / relative))
         return node
 
     env.AddBuildMiddleware(batch_hw8)  # noqa: F821
