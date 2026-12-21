@@ -27,8 +27,41 @@ static int wide_block_channels(int C, int O)
     return blk > O ? O : blk;
 }
 
+/* Reconstruct the exact stored wide<G> layout from the original int8
+ * weights. Each tap's channels are grouped by input branch (including the
+ * upsampled skip), then quad/output, in c0,c2,c1,c3 order. The caller lends
+ * already-free work memory; small buffers simply keep the flash path. */
+static inline uint32_t pack_weight_pair(int8_t a, int8_t b)
+{
+    return (uint32_t)(uint16_t)(int16_t)a | ((uint32_t)(uint16_t)(int16_t)b << 16);
+}
+
+static const uint32_t *stage_weights(const hw8_layer *L, int ca, int cb, int ob, int oe,
+                                     uint8_t *stage, size_t room)
+{
+    const int C = ca + cb, G = HW8_GROUP;
+    const size_t bytes = (size_t)(oe - ob) * 9 * C * 2;
+    const uint32_t *flash = L->ww + (size_t)ob * 9 * C / 2;
+    if (!stage || room < bytes || !L->w) return flash;
+    uint32_t *dst = (uint32_t *)stage;
+    for (int o = ob; o < oe; o += G)
+        for (int ky = 0; ky < 3; ky++)
+            for (int branch = 0; branch < (cb ? 2 : 1); branch++) {
+                const int from = branch ? ca : 0, to = branch ? C : ca;
+                for (int kx = 0; kx < 3; kx++)
+                    for (int c = from; c < to; c += 4)
+                        for (int k = 0; k < G; k++) {
+                            const int8_t *w = L->w + ((size_t)(o+k)*9 + ky*3 + kx)*C + c;
+                            *dst++ = pack_weight_pair(w[0], w[2]);
+                            *dst++ = pack_weight_pair(w[1], w[3]);
+                        }
+            }
+    return (const uint32_t *)stage;
+}
+
 typedef struct {
     const hw8_layer *L;
+    const uint32_t *weights;
     const uint8_t *a, *b;
     int h, w, ca, cb, ph, pw, dil;
     uint8_t *out;
@@ -50,18 +83,20 @@ HW8_HOT static void job_full(void *p)
         }
         conv_pool_row_wide(j->L, j->ca, j->cb, j->w, j->ph, j->pw, j->dil, ra,
                           j->b ? rb : NULL, j->out + (size_t)r * (j->w / j->pw) * j->L->O,
-                          0, j->w / j->pw, j->ob, j->oe);
+                          0, j->w / j->pw, j->ob, j->oe, j->weights);
     }
 }
 
 /* a is h x w x ca; b, if present, is h/2 x w/2 x cb. All are disjoint. */
 static void full_layer_wide(const hw8_layer *L, const uint8_t *a, const uint8_t *b,
-                            int h, int w, int ca, int cb, int ph, int pw, int dil, uint8_t *out)
+                            int h, int w, int ca, int cb, int ph, int pw, int dil, uint8_t *out,
+                            uint8_t *stage, size_t stage_n)
 {
     const int blk = wide_block_channels(ca + cb, L->O), nr = h / ph;
     for (int ob = 0; ob < L->O; ob += blk) {
         const int oe = ob + blk < L->O ? ob + blk : L->O;
-        full_job j = {L, a, b, h, w, ca, cb, ph, pw, dil, out, 0, nr, ob, oe};
+        const uint32_t *weights = stage_weights(L, ca, cb, ob, oe, stage, stage_n);
+        full_job j = {L, weights, a, b, h, w, ca, cb, ph, pw, dil, out, 0, nr, ob, oe};
         if (!par_fn || nr < 2) {
             job_full(&j);
         } else {
@@ -81,6 +116,7 @@ static void full_layer_wide(const hw8_layer *L, const uint8_t *a, const uint8_t 
 PASS2_STRIPS = r'''
 typedef struct {
     const hw8_layer *L;
+    const uint32_t *weights;
     const tensor *A, *B, *T;
     int first, last, ob, oe;
 } strip_job;
@@ -98,7 +134,7 @@ static void job_strip(void *p)
             rb[k] = B->buf + (size_t)((y / 2) % B->ring) * row_bytes(B);
         }
         conv_pool_row_wide(j->L, A->ch, B->ch, A->cols, 1, 1, 1, ra, rb,
-                          T->buf + (size_t)(r % T->ring) * row_bytes(T), 0, T->cols, j->ob, j->oe);
+                          T->buf + (size_t)(r % T->ring) * row_bytes(T), 0, T->cols, j->ob, j->oe, j->weights);
     }
 }
 
@@ -134,7 +170,8 @@ static void decoder_strip(run *R, int ti, int first, int last)
     const int blk = wide_block_channels(A->ch + B->ch, L->O);
     for (int ob = 0; ob < L->O; ob += blk) {
         const int oe = ob + blk < L->O ? ob + blk : L->O;
-        strip_job j = {L, A, B, T, first, last + 1, ob, oe};
+        const uint32_t *weights = stage_weights(L, A->ch, B->ch, ob, oe, R->stage, R->stage_n);
+        strip_job j = {L, weights, A, B, T, first, last + 1, ob, oe};
         if (!par_fn || n < 2) {
             job_strip(&j);
         } else {
@@ -165,7 +202,7 @@ static void batch_layer(run *R, int ti)
     const int p = D->pool ? 2 : 1;
     PROFILE_MARK(1, ti - 1, 1);
     full_layer_wide(&R->lay[ti - 1], A->buf, B ? B->buf : NULL, A->rows, A->cols, A->ch,
-                    B ? B->ch : 0, p, p, D->dil, T->buf);
+                    B ? B->ch : 0, p, p, D->dil, T->buf, R->stage, R->stage_n);
     PROFILE_MARK(1, ti - 1, 0);
     T->ring = T->rows;
     T->hi = T->rows - 1;
@@ -270,7 +307,7 @@ def render(text):
     text = replace(text,
         "const uint8_t *const *ra, const uint8_t *const *rb, uint8_t *out, int xb, int xe)\n{\n"
         "    const int O = L->O, C = ca + cb, wout = win / pw, G = HW8_GROUP;",
-        "const uint8_t *const *ra, const uint8_t *const *rb, uint8_t *out, int xb, int xe, int ob, int oe)\n{\n"
+        "const uint8_t *const *ra, const uint8_t *const *rb, uint8_t *out, int xb, int xe, int ob, int oe, const uint32_t *weights)\n{\n"
         "    const int O = L->O, C = ca + cb, wout = win / pw, G = HW8_GROUP;")
     text = replace(text,
         "    seg sg[2][18];\n    int n[2];\n    for (int o0 = 0; o0 < O; o0 += blk) {\n"
@@ -279,11 +316,13 @@ def render(text):
         "        const int o1 = o0 + blk < oe ? o0 + blk : oe;")
     text = replace(text,
         "j->dil, j->ra, j->rb, j->out, j->xb, j->xe);",
-        "j->dil, j->ra, j->rb, j->out, j->xb, j->xe, 0, j->L->O);")
+        "j->dil, j->ra, j->rb, j->out, j->xb, j->xe, 0, j->L->O, j->L->ww);")
+    text = replace(text, "const uint32_t *w = L->ww + (size_t)(o / G) * gw;",
+                   "const uint32_t *w = weights + (size_t)((o - ob) / G) * gw;")
     text = replace(text, "/* ---------- detector, streamed in two passes ---------- */",
                    FULL_LAYER + "/* ---------- detector, streamed in two passes ---------- */")
     text = replace(text, "    int pass, plan, failed;\n    hw8_rows_fn rows;",
-                   "    int pass, plan, failed;\n    int strips[3];\n    uint8_t *e3;\n    hw8_rows_fn rows;")
+                   "    int pass, plan, failed;\n    int strips[3];\n    uint8_t *e3, *stage;\n    size_t stage_n;\n    hw8_rows_fn rows;")
     text = replace(text, "/* computes the rows of tensor ti up to `upto` (those it does not have yet) */",
                    PASS2_STRIPS + "\n/* computes the rows of tensor ti up to `upto` (those it does not have yet) */")
     text = replace(text,
@@ -329,6 +368,8 @@ def render(text):
         "        }\n"
         "        if (plan(&R, det, height, width, &s, best, e3)) return HW8_ERR_SIZE;\n"
         "    }\n"
+        "    R.stage = (uint8_t *)work + s.total;\n"
+        "    R.stage_n = work_size - s.total;\n"
         "    uint8_t *w = work;\n    R.t[D4].buf = w;")
     text = replace(text,
         "if (!R->student && R->pass == 2 && ai == 1 + 0 && ti == D1)",
@@ -365,7 +406,7 @@ def render(text):
     text = replace(text,
         "    const uint8_t *ra[4];\n    for (int r = 0; r < h / ph; r++) {",
         "    if (L->ww && c % 4 == 0 && ph <= 2 && pw <= 2 && (pw == 1 || w % 2 == 0)) {\n"
-        "        full_layer_wide(L, in, NULL, h, w, c, 0, ph, pw, 1, out);\n"
+        "        full_layer_wide(L, in, NULL, h, w, c, 0, ph, pw, 1, out, NULL, 0);\n"
         "        return;\n    }\n"
         "    const uint8_t *ra[4];\n    for (int r = 0; r < h / ph; r++) {")
     return text

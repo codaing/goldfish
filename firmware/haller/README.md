@@ -262,3 +262,14 @@ temporaries are wiped before map decoding starts. The new exact-map tests
 compare each float against the standard API for the same image at minimum
 and full scratch limits, also checking concurrent execution, portable
 weights, insufficient cache capacity, and both orientations.
+
+When the selected detector plan leaves sufficient unused scratch at its end,
+the batched layers reconstruct one output-channel block from its original
+int8 weights into the tail, using exactly the existing widened layout. Both
+cores consume that SRAM block and finish before it can be reused. This
+halves the weight bytes needed to fill a staged block and removes its XIP
+loads from the inner DSP loop; if a block does not fit, its pre-widened flash
+weights are used unchanged. No new permanent buffer, DMA, model blob change
+or reader-work-size change is introduced. `test_weight_stage.py` compares
+each staged block byte-for-byte against the pinned model's wide weights,
+including decoder skip branches and insufficient-buffer fallback.
