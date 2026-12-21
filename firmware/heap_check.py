@@ -32,18 +32,18 @@ def check(target, source, env):
         parts = line.split(maxsplit=2)
         if len(parts) == 3 and parts[2] in ("end", "__HeapLimit"):
             syms[parts[2]] = int(parts[0], 16)
-        if len(parts) == 3 and parts[1].lower() == "t":
+        if len(parts) == 3 and parts[1].lower() in ("t", "w"):
             name = parts[2]
             for kernel in ("wide_2xg", "segments3x3", "conv_pool_row_wide",
                            "conv_pool_row_c1", "job_head", "conv1d_wide",
-                           "platform_parallel", "loop1", "job_full",
+                           "platform_parallel", "haller_core1_worker", "job_full",
                            "job_wide", "job_c1", "job_conv1d"):
                 if name == kernel or name.startswith((kernel + ".", kernel + "(")):
                     hot[name] = int(parts[0], 16)
     if env.subst("$PIOENV") in ("rp2350_touch_lcd_3_5", "rp2350_touch_lcd_3_5_profile"):
         # Small helpers can be inlined or cloned by GCC. Every emitted hot
         # symbol must be in SRAM; also require the primary worker and kernels.
-        required = ("platform_parallel", "loop1", "job_wide", "job_c1",
+        required = ("platform_parallel", "haller_core1_worker", "job_wide", "job_c1",
                     "job_conv1d", "job_head", "job_full")
         missing = [k for k in required if not any(
             n == k or n.startswith((k + ".", k + "(")) for n in hot)]

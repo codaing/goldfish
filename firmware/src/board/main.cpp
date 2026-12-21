@@ -37,10 +37,13 @@ bool core1_separate_stack = true;
 
 void setup1() {}
 
-void PARALLEL_HOT(loop1)() {
 #ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
-    // Keep the worker out of the Arduino flash loop between jobs.
+// Give the actual worker its own retained symbol: Arduino's weak loop1()
+// wrapper need only call into SRAM once, and may be inlined by LTO.
+static void __attribute__((used)) PARALLEL_HOT(haller_core1_worker)() {
     for (;;) {
+#else
+void loop1() {
 #endif
         while (!core1_fn) __wfe();
         __dmb();
@@ -52,6 +55,9 @@ void PARALLEL_HOT(loop1)() {
     }
 #endif
 }
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+void loop1() { haller_core1_worker(); }
+#endif
 
 void setup() {
     lv_init();
