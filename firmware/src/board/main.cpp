@@ -1,5 +1,6 @@
 // Board entry point: brings up the display and touch, then runs the shared UI.
 #include <Arduino.h>
+#include <pico/platform.h>
 #include <lvgl.h>
 #include "display.h"
 #include "touch.h"
@@ -12,7 +13,14 @@ void platform_reboot_to_bootloader() { rp2040.rebootToBootloader(); }
 static void (*volatile core1_fn)(void *);
 static void *volatile core1_arg;
 
-void platform_parallel(void (*fn)(void *), void *a, void *b) {
+// Leave the 2-inch target unchanged for this experiment.
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+#define PARALLEL_HOT(name) __not_in_flash_func(name)
+#else
+#define PARALLEL_HOT(name) name
+#endif
+
+void PARALLEL_HOT(platform_parallel)(void (*fn)(void *), void *a, void *b) {
     core1_arg = a;
     __dmb();
     core1_fn = fn;
@@ -28,13 +36,20 @@ bool core1_separate_stack = true;
 
 void setup1() {}
 
-void loop1() {
-    while (!core1_fn) __wfe();
-    __dmb();
-    core1_fn(core1_arg);
-    __dmb();
-    core1_fn = nullptr;
-    __sev();
+void PARALLEL_HOT(loop1)() {
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+    // Keep the worker out of the Arduino flash loop between jobs.
+    for (;;) {
+#endif
+        while (!core1_fn) __wfe();
+        __dmb();
+        core1_fn(core1_arg);
+        __dmb();
+        core1_fn = nullptr;
+        __sev();
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+    }
+#endif
 }
 
 void setup() {
