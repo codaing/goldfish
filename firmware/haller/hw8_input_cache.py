@@ -71,7 +71,9 @@ def render(text):
         "    /* The resampler is dead after filling the cache; its scratch can\n"
         "       be reused without touching the caller's scratch budget. */\n"
         "    if (src.cached) a = hw_scratch(ctx);\n"
-        "    const size_t nsize = hw8_bench_detector_work(height, width) + 8;\n"
+        "    const size_t need = hw8_bench_detector_work(height, width) + 8;\n"
+        "    const size_t nsize = src.cached ? a.left & ~(size_t)7 : need;\n"
+        "    if (nsize < need) return HW_FAIL;\n"
         "    void *nwork = hw_take(&a, nsize);")
     text = replace(text,
         "    if (hw8_bench_detector_run_rows(input_row, &src, height, width, sink_row, &sink, nwork, nsize) <= 0)\n"

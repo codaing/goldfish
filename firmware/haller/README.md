@@ -239,3 +239,14 @@ reusable while the cached rows are supplied to the two detector passes.
 `haller/tests/test_input_cache.py` checks both arenas, exact-size fallback,
 padding and byte-identical streamed/cached rows, with a real row source.
 The generated overlays also build in `sim_haller` for end-to-end coverage.
+
+Pass 2 additionally dry-runs candidate strip schedules against the work
+capacity actually provided by the caller. If the input cache releases the
+resampler scratch, the detector can use the existing 75,008-byte work block
+rather than the minimum 61,216 bytes. At 288x224 the selected schedule
+currently uses 72,592 bytes: d3 remains single-row, d2 and d1 use two-row
+strips, with a synchronization barrier between weight blocks. The planner
+selects by estimated widened-weight traffic and falls back to the original
+one-row plan whenever no candidate fits. This path still supports different
+Pass 1/Pass 2 captures and is tested at the exact minimum and full scratch
+capacities, including a guard beyond the work area.

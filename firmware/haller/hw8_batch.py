@@ -74,8 +74,81 @@ static void full_layer_wide(const hw8_layer *L, const uint8_t *a, const uint8_t 
 
 '''
 
-# The original planner and pass 2 stay unchanged. If all required intermediate
-# tensors fit inside the already-advertised work area, reuse its ring storage.
+# The minimum-work planner is unchanged for callers with no extra room.
+# The detector can select a strip plan at run time when more caller-owned
+# scratch is available. Each plan tracks the precise ring lifetimes, including
+# the e1 skip copy and the two distinct input captures.
+PASS2_STRIPS = r'''
+typedef struct {
+    const hw8_layer *L;
+    const tensor *A, *B, *T;
+    int first, last, ob, oe;
+} strip_job;
+
+static void job_strip(void *p)
+{
+    const strip_job *j = p;
+    const tensor *A = j->A, *B = j->B, *T = j->T;
+    for (int r = j->first; r < j->last; r++) {
+        const uint8_t *ra[3] = {NULL}, *rb[3] = {NULL};
+        for (int k = 0; k < 3; k++) {
+            const int y = r - 1 + k;
+            if (y < 0 || y >= A->rows) continue;
+            ra[k] = A->buf + (size_t)(y % A->ring) * row_bytes(A);
+            rb[k] = B->buf + (size_t)((y / 2) % B->ring) * row_bytes(B);
+        }
+        conv_pool_row_wide(j->L, A->ch, B->ch, A->cols, 1, 1, 1, ra, rb,
+                          T->buf + (size_t)(r % T->ring) * row_bytes(T), 0, T->cols, j->ob, j->oe);
+    }
+}
+
+/* Decode a contiguous strip. First bring up the inputs (including lookahead
+ * in the previous decoder strip); then use a barrier between weight blocks.
+ * The dry run tracks every input row's lifetime before any memory is used. */
+static void decoder_strip(run *R, int ti, int first, int last)
+{
+    const layer_desc *D = &R->desc[ti - 1];
+    const hw8_layer *L = &R->lay[ti - 1];
+    const int ai = ti == D1 ? E1S : D->a + 1, bi = D->b + 1;
+    tensor *A = &R->t[ai], *B = &R->t[bi], *T = &R->t[ti];
+    const int hi = last + 1 < A->rows ? last + 1 : A->rows - 1;
+    produce(R, ai, hi);
+    produce(R, bi, hi / 2);
+    if (R->failed) return;
+    const int lo = first > 0 ? first - 1 : 0;
+    for (int y = lo; y <= hi; y++) {
+        ring_row(R, A, y);
+        ring_row(R, B, y / 2);
+    }
+    const int n = last - first + 1;
+    R->macs += (long long)n * A->cols * L->O * 9 * (A->ch + B->ch);
+    if (R->plan) {
+        if (T->need < n) T->need = n;
+        return;
+    }
+    if (R->failed || T->ring < n) {
+        R->failed = HW8_ERR_SIZE;
+        return;
+    }
+    PROFILE_MARK(2, ti - 1, 1);
+    const int blk = wide_block_channels(A->ch + B->ch, L->O);
+    for (int ob = 0; ob < L->O; ob += blk) {
+        const int oe = ob + blk < L->O ? ob + blk : L->O;
+        strip_job j = {L, A, B, T, first, last + 1, ob, oe};
+        if (!par_fn || n < 2) {
+            job_strip(&j);
+        } else {
+            strip_job k = j;
+            j.last = k.first = first + n / 2;
+            par_fn(par_ctx, job_strip, &j, &k);
+        }
+    }
+    PROFILE_MARK(2, ti - 1, 0);
+}
+'''
+
+# If all required intermediate tensors fit inside the selected work area,
+# reuse its ring storage for staged Pass 1.
 # Otherwise run the original streaming pass 1 (including portable weights).
 STAGED_PASS1 = r'''
 static size_t tensor_bytes(const tensor *t)
@@ -171,6 +244,53 @@ def render(text):
         "j->dil, j->ra, j->rb, j->out, j->xb, j->xe, 0, j->L->O);")
     text = replace(text, "/* ---------- detector, streamed in two passes ---------- */",
                    FULL_LAYER + "/* ---------- detector, streamed in two passes ---------- */")
+    text = replace(text, "    int pass, plan, failed;\n    hw8_rows_fn rows;",
+                   "    int pass, plan, failed;\n    int strips[3];\n    hw8_rows_fn rows;")
+    text = replace(text, "/* computes the rows of tensor ti up to `upto` (those it does not have yet) */",
+                   PASS2_STRIPS + "\n/* computes the rows of tensor ti up to `upto` (those it does not have yet) */")
+    text = replace(text,
+        "        const int r = T->hi + 1;\n        if (ti == 0) {",
+        "        const int r = T->hi + 1;\n"
+        "        if (!R->student && R->pass == 2 && ti > D4 && ti <= D1 && R->strips[ti - D4 - 1] > 1) {\n"
+        "            int last = r + R->strips[ti - D4 - 1] - 1;\n"
+        "            if (last >= T->rows) last = T->rows - 1;\n"
+        "            decoder_strip(R, ti, r, last);\n"
+        "            T->hi = last;\n"
+        "            continue;\n"
+        "        }\n        if (ti == 0) {")
+    text = replace(text,
+        "static int plan(run *R, const hw8_detector *det, int height, int width, hw8_det_sizes *s)",
+        "static int plan(run *R, const hw8_detector *det, int height, int width, hw8_det_sizes *s, const int *strips)")
+    text = replace(text, "    memset(s, 0, sizeof *s);\n    R->plan = 1;\n    R->macs = 0;",
+                   "    memset(s, 0, sizeof *s);\n"
+                   "    if (strips) memcpy(R->strips, strips, sizeof R->strips);\n"
+                   "    R->plan = 1;\n    R->macs = 0;")
+    text = replace(text, "    if (plan(&R, det, height, width, &s))",
+                   "    if (plan(&R, det, height, width, &s, NULL))")
+    text = replace(text, "    int e = plan(&R, det, height, width, &s);",
+                   "    int e = plan(&R, det, height, width, &s, NULL);")
+    text = replace(text,
+        "    uint8_t *w = work;\n    R.t[D4].buf = w;",
+        "    /* Minimum work remains sufficient. Try larger strips only when\n"
+        "       every decoder has widened weights and a dry run fits. */\n"
+        "    if (work_size > s.total && det->l[9].ww && det->l[10].ww && det->l[11].ww) {\n"
+        "        static const int candidates[][3] = {{4,8,16}, {2,4,8}, {2,2,2}, {2,1,2}, {2,1,1},\n"
+        "                                             {1,2,4}, {1,2,2}, {1,2,1}, {1,1,4}, {1,1,3}, {1,1,2}};\n"
+        "        const int *best = NULL;\n"
+        "        uint64_t lowest = UINT64_MAX;\n"
+        "        for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {\n"
+        "            if (plan(&R, det, height, width, &s, candidates[i]) || s.total > work_size) continue;\n"
+        "            uint64_t cost = 0;\n"
+        "            for (int j = 0; j < 3; j++) {\n"
+        "                const int n = candidates[i][j], nr = R.t[D4 + 1 + j].rows;\n"
+        "                const hw8_layer *L = &det->l[9+j];\n"
+        "                cost += (uint64_t)((nr + n - 1) / n) * L->O * L->C * 18;\n"
+        "            }\n"
+        "            if (cost < lowest) { lowest = cost; best = candidates[i]; }\n"
+        "        }\n"
+        "        if (plan(&R, det, height, width, &s, best)) return HW8_ERR_SIZE;\n"
+        "    }\n"
+        "    uint8_t *w = work;\n    R.t[D4].buf = w;")
     text = replace(text, "int hw8_detector_run(const hw8_detector *det,",
                    STAGED_PASS1 + "int hw8_detector_run(const hw8_detector *det,")
     text = replace(text, "    place_rings(&R, &s, 0, w);\n    pass1(&R);",
