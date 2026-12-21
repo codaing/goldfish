@@ -15,7 +15,8 @@ static void *volatile core1_arg;
 
 // Leave the 2-inch target unchanged for this experiment.
 #ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
-#define PARALLEL_HOT(name) __not_in_flash_func(name)
+// LTO must not inline the persistent worker back into Arduino's flash wrapper.
+#define PARALLEL_HOT(name) __attribute__((noinline, noclone)) __not_in_flash_func(name)
 #else
 #define PARALLEL_HOT(name) name
 #endif

@@ -196,3 +196,29 @@ with the haller-2 release. The self test and the scripts of this folder are MIT 
 ### RP2350B SRAM kernel A/B experiment
 
 This experimental branch is based directly on PR #10 (`55ab2c161b49`). Only the normal 3.5-inch build places the shared `wide_2xg` inner convolution routine in SRAM, via a generated translation unit; the upstream vendor tree is unchanged. Its default 8 KiB weight blocks, direct grayscale camera path, timing counters, model, and verification algorithm are identical to PR #10. The linker must report the routine in main SRAM and the ordinary heap floor must pass. Compare the normal firmware artifact with PR #10's normal artifact on the same test card, preferably alternating several runs. The 2-inch and profile targets remain the PR #10 baseline configurations. Do not merge until the comparison demonstrates a benefit.
+
+### Experimental 3.5-inch performance build (haller2lite-optimizations)
+
+Both 3.5-inch targets place the engine's hot kernels and second-core worker
+in SRAM, with the existing post-link heap budget still enforced. Only
+`rp2350_touch_lcd_3_5_profile` displays aggregate layer/phase times and the
+read-only QMI timing and transfer-format registers; the normal review screen
+continues to show only the total duration.
+
+`haller/hw8_batch.py` generates the experimental engine translation unit at
+build time, without modifying the recorded vendored tree or the pinned model.
+The widened 3x3 reader layers b3/b4 and detector Pass 1 layers e5–d4 process a
+weight block across full tensors before advancing to the next weight block;
+both cores work on the same block. Early detector layers stream to a full e4
+tensor. Late layers reuse disjoint regions of the existing shared work area.
+If the tensors do not fit or widened weights are missing, the original
+streaming path is used. Pass 2 is unchanged (its row source is allowed to
+provide a distinct capture).
+
+At 288x224 the advertised detector work size is unchanged at 61,216 bytes,
+within the existing 75,008-byte scratch budget. `haller/tests/test_batch.py`
+checks the actual generated engine using the pinned weights at 288x224 and
+480x384, including concurrent split jobs and the streaming fallback. The
+reference hashes must be unchanged. Wall-clock improvement and final SRAM
+margin must still be measured on hardware; the estimates in the optimization
+proposal are not measurements.

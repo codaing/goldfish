@@ -31,3 +31,19 @@ env.Append(CPPDEFINES=[("HALLER_MODEL_FILE", '\\"%s\\"' % (out / "haller-2.bin")
 if env.subst("$PIOENV") in ("haller_selftest", "rp2350_touch_lcd_3_5",  # noqa: F821
                             "rp2350_touch_lcd_3_5_profile"):
     env.Append(CCFLAGS=["'-DHW8_HOT=__attribute__((section(\".time_critical.hw8\")))'"])  # noqa: F821
+
+# Keep the upstream vendor tree intact. The 3.5-inch experiment uses an
+# explicit generated overlay, tested with the same pinned model on the host.
+if env.subst("$PIOENV") in ("rp2350_touch_lcd_3_5", "rp2350_touch_lcd_3_5_profile"):  # noqa: F821
+    original = firmware / "lib" / "haller" / "native" / "int8" / "hw8.c"
+    generated = out / "batch" / "hw8.c"
+    subprocess.run([sys.executable, str(firmware / "haller" / "hw8_batch.py"),
+                    str(generated)], check=True)
+
+    def batch_hw8(build_env, node):
+        if node.name == "hw8.c" and Path(node.srcnode().get_abspath()).resolve() == original.resolve():
+            print("Haller experiment: block-major reader and staged detector Pass 1")
+            return build_env.File(str(generated))
+        return node
+
+    env.AddBuildMiddleware(batch_hw8)  # noqa: F821
