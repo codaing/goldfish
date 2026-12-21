@@ -250,3 +250,15 @@ selects by estimated widened-weight traffic and falls back to the original
 one-row plan whenever no candidate fits. This path still supports different
 Pass 1/Pass 2 captures and is tested at the exact minimum and full scratch
 capacities, including a guard beyond the work area.
+
+The same-photo path may additionally borrow a full e3 tensor (44,352 bytes
+at 288x224) from the other unused arena tail, disjoint from both the cached
+input and network scratch. This entry point is available only to the
+high-level detector reading an immutable photo; the public two-capture API
+always recomputes its encoder. When e3 fits, Pass 1 retains it, Pass 2 uses it
+and reuses e1 directly rather than a redundant e1-skip copy. If no external
+buffer fits, the ordinary two-pass path is preserved. Both external
+temporaries are wiped before map decoding starts. The new exact-map tests
+compare each float against the standard API for the same image at minimum
+and full scratch limits, also checking concurrent execution, portable
+weights, insufficient cache capacity, and both orientations.

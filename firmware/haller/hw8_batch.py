@@ -109,7 +109,7 @@ static void decoder_strip(run *R, int ti, int first, int last)
 {
     const layer_desc *D = &R->desc[ti - 1];
     const hw8_layer *L = &R->lay[ti - 1];
-    const int ai = ti == D1 ? E1S : D->a + 1, bi = D->b + 1;
+    const int ai = ti == D1 && !R->e3 ? E1S : D->a + 1, bi = D->b + 1;
     tensor *A = &R->t[ai], *B = &R->t[bi], *T = &R->t[ti];
     const int hi = last + 1 < A->rows ? last + 1 : A->rows - 1;
     produce(R, ai, hi);
@@ -198,6 +198,11 @@ static int batch_pass1(run *R, const hw8_det_sizes *s, uint8_t *area)
     R->t[E4].ring = R->t[E4].rows;
     uint8_t *p = area + n4;
     for (int t = 0; t < E4; t++) {
+        if (t == 3 && R->e3) {
+            R->t[t].ring = R->t[t].rows;
+            R->t[t].buf = R->e3;
+            continue;
+        }
         R->t[t].ring = s->rows[0][t];
         R->t[t].buf = p;
         p += align4((size_t)R->t[t].ring * row_bytes(&R->t[t]));
@@ -218,6 +223,39 @@ static int batch_pass1(run *R, const hw8_det_sizes *s, uint8_t *area)
     batch_layer(R, E8);
     batch_layer(R, D4);
     return 1;
+}
+
+'''
+
+
+# Reuse external encoder activations only on an explicitly immutable source.
+# The standard two-capture API always passes NULL; its behavior is unchanged.
+SAME_INPUT_API = r'''
+size_t hw8_detector_e3_size(const hw8_detector *det, int height, int width)
+{
+    if (!det || height <= 0 || width <= 0 || height % 32 || width % 32 ||
+        det->channels[2] <= 0 || det->channels[2] > MAX_O)
+        return 0;
+    const size_t rows = (size_t)height / 8, cols = (size_t)width / 8, ch = (size_t)det->channels[2];
+    if (rows > SIZE_MAX / cols || rows * cols > SIZE_MAX / ch) return 0;
+    return rows * cols * ch;
+}
+
+int hw8_detector_run_same_input(const hw8_detector *det, int height, int width, hw8_rows_fn rows,
+                               hw8_maps_fn maps, void *ctx, void *work, size_t work_size,
+                               void *cache, size_t cache_size)
+{
+    const size_t need = hw8_detector_e3_size(det, height, width);
+    const uintptr_t cp = (uintptr_t)cache, wp = (uintptr_t)work;
+    const int disjoint = cp <= wp ? need <= wp - cp : work_size <= cp - wp;
+    uint8_t *e3 = need && cache && !(cp & 3) && cache_size >= need && disjoint ? cache : NULL;
+    return detector_run(det, height, width, rows, maps, ctx, work, work_size, e3);
+}
+
+int hw8_detector_run(const hw8_detector *det, int height, int width, hw8_rows_fn rows,
+                     hw8_maps_fn maps, void *ctx, void *work, size_t work_size)
+{
+    return detector_run(det, height, width, rows, maps, ctx, work, work_size, NULL);
 }
 
 '''
@@ -245,7 +283,7 @@ def render(text):
     text = replace(text, "/* ---------- detector, streamed in two passes ---------- */",
                    FULL_LAYER + "/* ---------- detector, streamed in two passes ---------- */")
     text = replace(text, "    int pass, plan, failed;\n    hw8_rows_fn rows;",
-                   "    int pass, plan, failed;\n    int strips[3];\n    hw8_rows_fn rows;")
+                   "    int pass, plan, failed;\n    int strips[3];\n    uint8_t *e3;\n    hw8_rows_fn rows;")
     text = replace(text, "/* computes the rows of tensor ti up to `upto` (those it does not have yet) */",
                    PASS2_STRIPS + "\n/* computes the rows of tensor ti up to `upto` (those it does not have yet) */")
     text = replace(text,
@@ -260,15 +298,16 @@ def render(text):
         "        }\n        if (ti == 0) {")
     text = replace(text,
         "static int plan(run *R, const hw8_detector *det, int height, int width, hw8_det_sizes *s)",
-        "static int plan(run *R, const hw8_detector *det, int height, int width, hw8_det_sizes *s, const int *strips)")
+        "static int plan(run *R, const hw8_detector *det, int height, int width, hw8_det_sizes *s, const int *strips, uint8_t *e3)")
     text = replace(text, "    memset(s, 0, sizeof *s);\n    R->plan = 1;\n    R->macs = 0;",
                    "    memset(s, 0, sizeof *s);\n"
                    "    if (strips) memcpy(R->strips, strips, sizeof R->strips);\n"
+                   "    R->e3 = e3;\n"
                    "    R->plan = 1;\n    R->macs = 0;")
     text = replace(text, "    if (plan(&R, det, height, width, &s))",
-                   "    if (plan(&R, det, height, width, &s, NULL))")
+                   "    if (plan(&R, det, height, width, &s, NULL, NULL))")
     text = replace(text, "    int e = plan(&R, det, height, width, &s);",
-                   "    int e = plan(&R, det, height, width, &s, NULL);")
+                   "    int e = plan(&R, det, height, width, &s, NULL, e3);")
     text = replace(text,
         "    uint8_t *w = work;\n    R.t[D4].buf = w;",
         "    /* Minimum work remains sufficient. Try larger strips only when\n"
@@ -279,7 +318,7 @@ def render(text):
         "        const int *best = NULL;\n"
         "        uint64_t lowest = UINT64_MAX;\n"
         "        for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {\n"
-        "            if (plan(&R, det, height, width, &s, candidates[i]) || s.total > work_size) continue;\n"
+        "            if (plan(&R, det, height, width, &s, candidates[i], e3) || s.total > work_size) continue;\n"
         "            uint64_t cost = 0;\n"
         "            for (int j = 0; j < 3; j++) {\n"
         "                const int n = candidates[i][j], nr = R.t[D4 + 1 + j].rows;\n"
@@ -288,11 +327,39 @@ def render(text):
         "            }\n"
         "            if (cost < lowest) { lowest = cost; best = candidates[i]; }\n"
         "        }\n"
-        "        if (plan(&R, det, height, width, &s, best)) return HW8_ERR_SIZE;\n"
+        "        if (plan(&R, det, height, width, &s, best, e3)) return HW8_ERR_SIZE;\n"
         "    }\n"
         "    uint8_t *w = work;\n    R.t[D4].buf = w;")
-    text = replace(text, "int hw8_detector_run(const hw8_detector *det,",
-                   STAGED_PASS1 + "int hw8_detector_run(const hw8_detector *det,")
+    text = replace(text,
+        "if (!R->student && R->pass == 2 && ai == 1 + 0 && ti == D1)",
+        "if (!R->student && R->pass == 2 && !R->e3 && ai == 1 + 0 && ti == D1)")
+    text = replace(text, "if (pass == 2 && t == D4)",
+                   "if (pass == 2 && (t == D4 || (t == 3 && R->e3)))")
+    text = replace(text, "    R->t[D4].hi = R->t[D4].rows - 1;\n    for (int r",
+                   "    R->t[D4].hi = R->t[D4].rows - 1;\n"
+                   "    if (R->e3) R->t[3].hi = R->t[3].rows - 1;\n    for (int r")
+    for p in range(2):
+        text = replace(text,
+            f"s->rows[{p}][t] = t == D4 ? R->t[t].rows : R->t[t].need;",
+            f"s->rows[{p}][t] = t == D4 ? R->t[t].rows : t == 3 && R->e3 ? 0 : R->t[t].need;")
+    text = replace(text, "        if (t == D4)\n            continue;\n        R->t[t].ring",
+                   "        if (t == D4)\n            continue;\n"
+                   "        if (t == 3 && R->e3) {\n"
+                   "            R->t[t].ring = R->t[t].rows;\n"
+                   "            R->t[t].buf = R->e3;\n"
+                   "            continue;\n"
+                   "        }\n        R->t[t].ring")
+    text = replace(text,
+        "int hw8_detector_run(const hw8_detector *det, int height, int width, hw8_rows_fn rows, hw8_maps_fn maps, void *ctx,\n"
+        "                     void *work, size_t work_size)",
+        STAGED_PASS1 +
+        "static int detector_run(const hw8_detector *det, int height, int width, hw8_rows_fn rows, hw8_maps_fn maps, void *ctx,\n"
+        "                        void *work, size_t work_size, uint8_t *e3)")
+    text = replace(text, "    place_rings(&R, &s, 1, w);\n    pass2(&R, maps, ctx, row);",
+                   "    if (e3 && R.t[3].hi != R.t[3].rows - 1) return HW8_ERR_SIZE;\n"
+                   "    place_rings(&R, &s, 1, w);\n    pass2(&R, maps, ctx, row);")
+    text = replace(text, "/* ---------- student detector (one pass) ---------- */",
+                   SAME_INPUT_API + "/* ---------- student detector (one pass) ---------- */")
     text = replace(text, "    place_rings(&R, &s, 0, w);\n    pass1(&R);",
                    "    if (!batch_pass1(&R, &s, w)) {\n        place_rings(&R, &s, 0, w);\n        pass1(&R);\n    }")
     text = replace(text,

@@ -35,13 +35,14 @@ if env.subst("$PIOENV") == "haller_selftest":  # noqa: F821
 # explicit generated overlay, also used by sim_haller for end-to-end tests.
 if env.subst("$PIOENV") in ("rp2350_touch_lcd_3_5", "rp2350_touch_lcd_3_5_profile", "sim_haller"):  # noqa: F821
     native = firmware / "lib" / "haller" / "native"
-    overlays = {"int8/hw8.c": "hw8_batch.py", "hw_search.c": "hw8_input_cache.py"}
+    overlays = {"int8/hw8.c": "hw8_batch.py", "hw_search.c": "hw8_input_cache.py",
+                "int8/hw8_bench.c": "hw8_same_input.py"}
     for source, script_name in overlays.items():
         subprocess.run([sys.executable, str(firmware / "haller" / script_name),
                         str(out / "batch" / source)], check=True)
 
     def batch_hw8(build_env, node):
-        if node.name not in ("hw8.c", "hw_search.c"):
+        if node.name not in ("hw8.c", "hw_search.c", "hw8_bench.c"):
             return node
         source = Path(node.srcnode().get_abspath()).resolve()
         for relative in overlays:

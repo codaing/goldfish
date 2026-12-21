@@ -56,6 +56,13 @@ static void test(int pw, int ph, int width, int height, int w, int h)
         assert(cache == memo && memo_high == cache + bytes && high == search);
     assert(ctx.search.next == search && ctx.search.left == ROOM);
     assert(ctx.arena.next == memo && ctx.arena.left == 70 * 1024);
+    /* A second temporary (e3) must not overlap the first, whether the
+       input used the map-store tail or the memo tail. */
+    const size_t e3_n = 44352;
+    uint8_t *e3 = detector_temp(&ctx, width, height, e3_n, cache, bytes);
+    assert(e3 == (fits_search ? memo : search + maps));
+    assert(ctx.search.next == search && ctx.arena.next == memo);
+
 
     hw_rowsrc rows;
     assert(!hw_rowsrc_init(&rows, read_rows, &pw, pw, ph, band, (size_t)pw * 32));
