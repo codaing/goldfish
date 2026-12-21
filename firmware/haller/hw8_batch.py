@@ -151,10 +151,11 @@ static int batch_pass1(run *R, const hw8_det_sizes *s, uint8_t *area)
 
 
 def render(text):
-    # The compiler can inline a kernel into its callback. Place those
-    # callbacks in SRAM as well, without forcing the DSP helpers out of line.
-    for job in ("job_wide", "job_c1", "job_conv1d"):
-        text = replace(text, f"static void {job}(", f"HW8_HOT static void {job}(")
+    # Retain the original successful inner-kernel SRAM A/B placement.
+    # Full HW8_HOT placement exceeds the application/core heap budget.
+    text = replace(text, "HW8_HOT static void wide_2xg(",
+                   'HW8_HOT __attribute__((section(".time_critical.hw8_inner"), noinline, noclone)) '
+                   "static void wide_2xg(")
     text = replace(text,
         "const uint8_t *const *ra, const uint8_t *const *rb, uint8_t *out, int xb, int xe)\n{\n"
         "    const int O = L->O, C = ca + cb, wout = win / pw, G = HW8_GROUP;",

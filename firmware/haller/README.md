@@ -199,8 +199,11 @@ This experimental branch is based directly on PR #10 (`55ab2c161b49`). Only the 
 
 ### Experimental 3.5-inch performance build (haller2lite-optimizations)
 
-Both 3.5-inch targets place the engine's hot kernels and second-core worker
-in SRAM, with the existing post-link heap budget still enforced. Only
+Both 3.5-inch targets place the shared `wide_2xg` DSP kernel and the
+persistent second-core worker/dispatcher in SRAM, with the existing
+post-link heap budget still enforced. Moving every hot kernel into SRAM was
+tested but rejected: the normal firmware was 11,248 bytes below the required
+heap floor. The remaining kernels stay in XIP flash. Only
 `rp2350_touch_lcd_3_5_profile` displays aggregate layer/phase times and the
 read-only QMI timing and transfer-format registers; the normal review screen
 continues to show only the total duration.
