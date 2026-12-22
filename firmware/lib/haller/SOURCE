@@ -1,0 +1,4 @@
+repository https://github.com/haller-project/seedsigner-haller
+branch haller-2-lite
+path src/seedsigner/helpers/haller/native
+tree 6bfa88c568635ca34171a9071ed3101b24677829

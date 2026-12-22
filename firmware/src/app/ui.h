@@ -164,8 +164,8 @@ void ui_page_insert();         // there: "Add a word before this"
 void ui_page_remove();         // there: remove it from the list
 void ui_page_add();            // on the list: "add a word" at the end
 bool ui_page_confirm();        // "Matches my backup": loads the seed; false if not ready
-int ui_page_suggestion();      // on the last word's screen: the word that fits the checksum, or -1
-void ui_page_use_suggestion(); // tap it
+int ui_page_suggestion();      // always -1 (checksum-filtered last-word detection is disabled)
+void ui_page_use_suggestion(); // no-op
 int ui_page_guess();           // on an unread word's screen: its best guess (not sure enough to fill in), or -1
 void ui_page_use_guess();      // tap it
 void ui_child_digit(int k);           // a keypad digit 0-9, or -1 for Del
@@ -176,3 +176,12 @@ const char *ui_child_number();        // the child number as typed
 void ui_passphrase_key(const char *key);
 // Turn screen in Enter words' and Passphrase's menu: landscape, and back.
 void ui_turn();
+#if defined(SIM_X11) && defined(HALLER_READER)
+extern "C" {
+#include "haller.h"
+}
+void ui_sim_haller_mock(const haller_result *r);
+void ui_sim_haller_reset();
+bool ui_sim_haller_state(bool *verified, int *status, int *fp, int *count, int *verified_count, uint32_t *doubtful,
+                         char fp_text[9]);
+#endif

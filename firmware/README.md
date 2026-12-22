@@ -208,6 +208,10 @@ gives letter probabilities across the word; every BIP-39 word and its first 4
 letters is scored by its best path through them, and the best is offered only
 if it clearly beats the next).
 
+The experimental Haller-2 Lite engine and its network self-tests are described
+in [haller/README.md](haller/README.md). They are not used by the signer;
+Scan seed continues to use Goldfish's existing handwriting reader.
+
 Then Check words lists the words found, in order, with "?" where one couldn't
 be read (a piece as narrow as a stray, kept for a short word that reaches up
 and down like "day", is listed only if read, unless it sits where a word is
@@ -891,3 +895,16 @@ example (`C/02-CAM`, OV5640 over PIO) the camera driver is ported from.
 - Test against Sparrow end to end (testnet)
 - BBQr input
 - Secure boot with picotool
+
+
+## Additional board target: Waveshare RP2350-Touch-LCD-3.5-C
+
+An experimental second hardware target is available without changing the original
+2-inch build:
+
+```sh
+pio run -e rp2350_touch_lcd_3_5
+```
+
+See [the 3.5-inch board notes](../hardware/rp2350-touch-lcd-3.5.md) for its
+pin map, controller differences and current hardware-validation caveats.
