@@ -26,6 +26,7 @@
 #include "word_reader.h"
 #include "src/libs/qrcode/qrcodegen.h"
 #include "src/stdlib/builtin/lv_tlsf.h"
+#include "src/widgets/buttonmatrix/lv_buttonmatrix_private.h"
 
 using namespace th;
 
@@ -99,8 +100,13 @@ static void show(lv_obj_t *scr) {
         lv_timer_pause(wipe_timer);
     }
     lv_obj_add_event_cb(scr, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, nullptr);
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+    // Avoid the full-screen fade layer on the larger panel, but still delete the previous screen.
+    lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_NONE, 0, 0, true);
+#else
     // No fade when the display was just turned: the screen before is laid out for the other way.
     lv_screen_load_anim(scr, turned ? LV_SCR_LOAD_ANIM_NONE : LV_SCR_LOAD_ANIM_FADE_IN, turned ? 0 : 120, 0, true);
+#endif
     turned = false;
 }
 
@@ -332,6 +338,25 @@ static bool kb_is_char(lv_obj_t *kb, uint32_t b) {
     return b != KB_NONE && lv_buttonmatrix_has_button_ctrl(kb, b, LV_BUTTONMATRIX_CTRL_POPOVER);
 }
 
+// Room above the top row for the raised balloon: LVGL keeps one row's worth.
+constexpr int KB_RAISE = 20;
+
+static bool kb_key_balloon_area(lv_obj_t *kb, uint32_t btn, lv_area_t *out) {
+    lv_buttonmatrix_t *m = (lv_buttonmatrix_t *)kb;
+    if (!m->button_areas || btn >= m->btn_cnt) return false;
+    lv_area_t a = m->button_areas[btn];
+    lv_area_t c;
+    lv_obj_get_coords(kb, &c);
+    lv_area_move(&a, c.x1, c.y1);
+    int h = lv_area_get_height(&a);
+    a.x1 -= 48;
+    a.x2 += 48;
+    a.y1 -= h + KB_RAISE + 8;
+    a.y2 += 4;
+    *out = a;
+    return true;
+}
+
 static void kb_touch_cb(lv_event_t *e) {
     if (kb_sliding) return;
     lv_obj_t *kb = lv_event_get_target_obj(e);
@@ -360,10 +385,26 @@ static void kb_touch_cb(lv_event_t *e) {
             kb_since = lv_tick_get();
         }
     }
-    // LVGL only redraws the key's own column; the balloon is wider.
+    // LVGL only redraws the key's own column; invalidate only the old and new
+    // key+balloon region instead of the entire keyboard.
     static uint32_t shown = KB_NONE;
+    static lv_obj_t *shown_kb = nullptr;
+    if (shown_kb != kb) {
+        shown = KB_NONE;
+        shown_kb = kb;
+    }
     b = lv_obj_has_state(kb, LV_STATE_PRESSED) ? lv_buttonmatrix_get_selected_button(kb) : KB_NONE;
-    if (b != shown) lv_obj_invalidate(kb);
+    if (b != shown) {
+        lv_area_t r;
+        if (shown != KB_NONE) {
+            if (kb_key_balloon_area(kb, shown, &r)) lv_obj_invalidate_area(kb, &r);
+            else lv_obj_invalidate(kb);
+        }
+        if (b != KB_NONE) {
+            if (kb_key_balloon_area(kb, b, &r)) lv_obj_invalidate_area(kb, &r);
+            else lv_obj_invalidate(kb);
+        }
+    }
     shown = b;
 }
 
@@ -374,8 +415,6 @@ static void kb_lift_cb(lv_event_t *e) {
         lv_buttonmatrix_set_selected_button(kb, kb_before);
 }
 
-// Room above the top row for the raised balloon: LVGL keeps one row's worth.
-constexpr int KB_RAISE = 20;
 static void kb_ext_cb(lv_event_t *e) {
     int32_t *s = (int32_t *)lv_event_get_param(e);
     lv_event_set_ext_draw_size(e, *s + KB_RAISE);
@@ -512,6 +551,16 @@ static void build_home() {
 // ---------------------------------------------------------------- scanning
 #define PREV_W 240
 #define PREV_H 180
+// Keep the camera's 4:3 source buffer small for QR/page processing and RAM.
+// The 3.5-inch portrait panel displays that same frame scaled to a 320x240
+// viewport (full panel width); the original 2-inch layout stays 240x180.
+#ifdef GOLDFISH_BOARD_RP2350_TOUCH_LCD_3_5
+#define PREV_VIEW_W 320
+#define PREV_VIEW_H 240
+#else
+#define PREV_VIEW_W PREV_W
+#define PREV_VIEW_H PREV_H
+#endif
 // Also lent to the word reader while words are read (nothing shows it then;
 // preview_image() takes it back): the board's heap can't hold all of the
 // reader's buffers.
@@ -950,7 +999,9 @@ static void preview_image(lv_obj_t *scr) {
     preview_dsc.data = preview_buf;
     preview_img = lv_image_create(scr);
     lv_image_set_src(preview_img, &preview_dsc);
-    lv_obj_set_pos(preview_img, 0, BAR);
+    lv_obj_set_size(preview_img, PREV_VIEW_W, PREV_VIEW_H);
+    lv_image_set_inner_align(preview_img, LV_IMAGE_ALIGN_STRETCH);
+    lv_obj_set_pos(preview_img, (W - PREV_VIEW_W) / 2, BAR);
 }
 
 void ui_scan_zoom() {
@@ -1006,21 +1057,21 @@ static void build_scan(ScanMode mode) {
     if (!seed) {
         zoom_chip = chip(scr, "1x", TEXT, SURFACE);
         lv_obj_update_layout(zoom_chip);   // between the corner marks, mid right
-        lv_obj_align(zoom_chip, LV_ALIGN_TOP_RIGHT, -6, BAR + (PREV_H - lv_obj_get_height(zoom_chip)) / 2);
+        lv_obj_align(zoom_chip, LV_ALIGN_TOP_RIGHT, -6, BAR + (PREV_VIEW_H - lv_obj_get_height(zoom_chip)) / 2);
         lv_obj_add_flag(zoom_chip, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_ext_click_area(zoom_chip, 10);
         lv_obj_add_event_cb(zoom_chip, [](lv_event_t *) { ui_scan_zoom(); }, LV_EVENT_CLICKED, nullptr);
         lv_obj_add_event_cb(preview_img, [](lv_event_t *) { ui_scan_zoom(); }, LV_EVENT_SHORT_CLICKED, nullptr);
     }
     // a seed: a square as tall as the preview (a QR, or a written page, is still read anywhere in the picture)
-    if (seed) corners(scr, W / 2, BAR + PREV_H / 2, PREV_H - 16, PREV_H - 16);
-    else corners(scr, W / 2, BAR + PREV_H / 2, 150, 150);
+    if (seed) corners(scr, W / 2, BAR + PREV_VIEW_H / 2, PREV_VIEW_H - 16, PREV_VIEW_H - 16);
+    else corners(scr, W / 2, BAR + PREV_VIEW_H / 2, 150, 150);
     page_armed = !page_retake;
     page_retake = false;
     last_probe = lv_tick_get();
 
     scan_msg = text(scr, prompts[mode], &inter_17_semi, TEXT, LV_TEXT_ALIGN_CENTER);
-    lv_obj_align(scan_msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + (seed ? 18 : 14));
+    lv_obj_align(scan_msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + (seed ? 18 : 14));
     scan_sub = text(scr, "", &inter_13, TEXT_3, LV_TEXT_ALIGN_CENTER);
     // one line each, kept off the screen edge: status texts are written to fit, this only catches a slip
     lv_obj_t *lines[] = {scan_msg, scan_sub};
@@ -1028,7 +1079,7 @@ static void build_scan(ScanMode mode) {
         lv_obj_set_width(l, CW);
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     }
-    lv_obj_align(scan_sub, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + (seed ? 44 : 40));
+    lv_obj_align(scan_sub, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + (seed ? 44 : 40));
     scan_hints = nullptr;
     shutter = hold_tip = nullptr;
     hold_last = 0;   // a new, empty ring
@@ -1040,7 +1091,7 @@ static void build_scan(ScanMode mode) {
         lv_obj_set_size(shutter, SHUTTER, SHUTTER);
         lv_obj_set_style_radius(shutter, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_ext_click_area(shutter, 8);
-        lv_obj_align(shutter, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + (H - BAR - PREV_H - SHUTTER) / 2);
+        lv_obj_align(shutter, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + (H - BAR - PREV_VIEW_H - SHUTTER) / 2);
         shutter_ring = lv_arc_create(shutter);
         lv_obj_remove_style_all(shutter_ring);
         lv_obj_remove_flag(shutter_ring, LV_OBJ_FLAG_CLICKABLE);
@@ -1085,7 +1136,7 @@ static void build_scan(ScanMode mode) {
         lv_obj_t *tip = text(hold_tip, "", &inter_17_semi, TEXT, LV_TEXT_ALIGN_CENTER);
         lv_obj_set_style_max_width(tip, CW, 0);   // tips are written to fit; this only keeps a slip on screen
         lv_obj_center(tip);
-        lv_obj_align(hold_tip, LV_ALIGN_TOP_MID, 0, BAR + PREV_H - 44);   // low, off the words a page fits between the corners
+        lv_obj_align(hold_tip, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H - 44);   // low, off the words a page fits between the corners
         lv_obj_add_flag(hold_tip, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(scan_msg, LV_OBJ_FLAG_HIDDEN);   // until a status
         lv_obj_add_flag(scan_sub, LV_OBJ_FLAG_HIDDEN);
@@ -1094,7 +1145,7 @@ static void build_scan(ScanMode mode) {
         pass_asked = false;
         scan_hints = text(scr, ms_scan ? "The wallet's QR\nfrom your wallet app" : "Transactions, addresses\nand multisig wallets",
                           &inter_15, TEXT_2, LV_TEXT_ALIGN_CENTER);
-        lv_obj_align(scan_hints, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + 16);
+        lv_obj_align(scan_hints, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + 16);
     }
 
     scan_bar = lv_bar_create(scr);
@@ -2512,14 +2563,15 @@ static lv_obj_t *word_box(lv_obj_t *scr, int i) {
         x0 = fminf(x0, xy[2 * k]); x1 = fmaxf(x1, xy[2 * k]);
         y0 = fminf(y0, xy[2 * k + 1]); y1 = fmaxf(y1, xy[2 * k + 1]);
     }
-    int bx = int(x0 * PREV_W / page_w) - 1, by = int(y0 * PREV_H / page_h) - 1;
+    int bx = (W - PREV_VIEW_W) / 2 + int(x0 * PREV_VIEW_W / page_w) - 1;
+    int by = int(y0 * PREV_VIEW_H / page_h) - 1;
     lv_obj_t *o = lv_obj_create(scr);
     lv_obj_remove_style_all(o);
     lv_obj_add_style(o, &box_style, 0);
     if (page.words[cands[i].piece].guessed) lv_obj_add_style(o, &gap_style, 0);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(o, bx, BAR + by);
-    lv_obj_set_size(o, int(x1 * PREV_W / page_w) + 2 - bx, int(y1 * PREV_H / page_h) + 2 - by);
+    lv_obj_set_size(o, (W - PREV_VIEW_W) / 2 + int(x1 * PREV_VIEW_W / page_w) + 2 - bx, int(y1 * PREV_VIEW_H / page_h) + 2 - by);
     return o;
 }
 
@@ -2545,7 +2597,7 @@ bool ui_page_read() {
     lv_obj_remove_style_all(taken);
     lv_obj_remove_flag(taken, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(taken, 0, BAR);
-    lv_obj_set_size(taken, PREV_W, PREV_H);
+    lv_obj_set_size(taken, PREV_VIEW_W, PREV_VIEW_H);
     lv_obj_set_style_bg_color(taken, BG, 0);
     lv_obj_set_style_bg_opa(taken, LV_OPA_40, 0);
     lv_obj_set_style_border_color(taken, ACCENT, 0);
@@ -2914,7 +2966,7 @@ static void build_page_found() {
     else lv_label_set_text(msg, "Fill the view, words level");
     lv_obj_set_width(msg, CW);
     lv_label_set_long_mode(msg, LV_LABEL_LONG_DOT);
-    lv_obj_align(msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_H + 6);
+    lv_obj_align(msg, LV_ALIGN_TOP_MID, 0, BAR + PREV_VIEW_H + 6);
     if (ncands && !page_err) bottom_pair(btn_ghost(scr, "Retake", page_reading_back_cb, nullptr, TEXT),
                             btn_primary(scr, "Read", page_found_read_cb));
     else place_bottom(btn_primary(scr, ICON_CAMERA "   Retake", page_reading_back_cb));
